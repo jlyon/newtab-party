@@ -6,7 +6,7 @@
     "honk-control",
     "halfsies",
     "pour-decisions",
-    "fly-by-the-seat-of-your-pants",
+    "monster-truck-rampage",
     "frosty-freefall",
     "penalty-panic",
     "blouncerroozal",
@@ -45,9 +45,9 @@
     "ring-rash",
     "save-room-for-pie",
     "stanchion-impossible",
-    "monster-truck-rampage",
     "weiners-and-tubs",
-    "oligarchs-dilemma"
+    "oligarchs-dilemma",
+    "fly-by-the-seat-of-your-pants"
   ],
   "scheduleHistory": [
     {
@@ -438,7 +438,6 @@
         "ring-rash",
         "save-room-for-pie",
         "stanchion-impossible",
-        "monster-truck-rampage",
         "weiners-and-tubs",
         "oligarchs-dilemma",
         "fly-by-the-seat-of-your-pants",
@@ -1011,8 +1010,8 @@
       "id": "monster-truck-rampage",
       "name": "Monster Truck Rampage",
       "file": "games/monster-truck-rampage.html",
-      "description": "You are BANGAHOOM, a red monster truck loose on a soccer field with no brakes. Flatten cars, buses and porta-potties for combos, boost through rival trucks to wreck them, and keep your distance from the TNT.",
-      "controls": "Steer with A/D or arrows, or drag on the field. Space / BOOM to boost. Boost through rival trucks to wreck them.",
+      "description": "You are BANGAHOOM, a red monster truck loose in a stadium with no brakes. Flatten parked rows for combos, launch off ramps for air slams, fill the meter to go on a RAMPAGE, and wreck rival trucks and one furious groundskeeper. Mind the TNT.",
+      "controls": "Steer with A/D or arrows, or drag. Space / BOOM to boost. Hit ramps for air slams. Boost through rivals to wreck them. M mutes sound.",
       "type": "arena-smash",
       "logo": "a snarling cherry-red monster truck with giant treaded tires and yellow flame decals, mid-air over a crushed yellow car, mud flying, fire red and mud brown on grass green, demolition derby crest",
       "model": "claude-fable-5-2"

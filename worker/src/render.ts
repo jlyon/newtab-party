@@ -1046,7 +1046,7 @@ ${REPORT_CSS}
     <div class="topbar-actions">
       <a class="btn-install" href="https://chromewebstore.google.com/detail/newtabparty/hhledeikahmmaakcgcapeklbajaganbm" target="_blank" rel="noopener">+ Add to Chrome</a>
       <button class="btn-link" onclick="document.getElementById('scores-overlay').classList.add('open')">Scores</button>
-      <a class="btn-link" href="/leaderboard">← Leaderboard</a>
+      <a class="btn-link" href="/leaderboard">Leaderboard</a>
       <a class="btn-link" href="/games">All games</a>
     </div>
   </div>
