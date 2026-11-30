@@ -308,6 +308,14 @@ async function maybePromptForScore(gameId, gameName, score) {
 
 // ── Leaderboard modal ─────────────────────────────
 
+// "claude-opus-5-5" -> "Claude Opus 5.5" (mirrors modelLabel() in worker/src/render.ts)
+function modelLabel(id) {
+  const parts = String(id ?? "").trim().replace(/-\d{8}$/, "").split("-").filter(Boolean);
+  const words = parts.filter((p) => !/^\d+$/.test(p)), nums = parts.filter((p) => /^\d+$/.test(p));
+  if (!words.length) return "";
+  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") + (nums.length ? " " + nums.join(".") : "");
+}
+
 async function openLeaderboard() {
   document.getElementById("lb-overlay").classList.add("open");
   document.getElementById("lb-loading").style.display = "block";
@@ -324,7 +332,10 @@ async function openLeaderboard() {
       `Today · ${new Date(data.date + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
     document.getElementById("lb-game-name").textContent =
       data.game?.name ?? "—";
-    document.getElementById("lb-game-type").textContent = data.game?.type ?? "";
+    document.getElementById("lb-game-type").textContent = [
+      data.game?.type,
+      modelLabel(data.game?.model) && `built by ${modelLabel(data.game?.model)}`,
+    ].filter(Boolean).join(" · ");
     const lbLogo = document.getElementById("lb-logo");
     lbLogo.hidden = !data.game?.id;
     lbLogo.onerror = () => { lbLogo.hidden = true; };

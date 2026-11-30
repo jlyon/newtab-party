@@ -1,5 +1,19 @@
 import type { Game, Play, DailyEntry } from './types';
 
+// "claude-opus-5-5" -> "Claude Opus 5.5" (a trailing date stamp is dropped). Shown on each game's scores page.
+export function modelLabel(id: unknown): string {
+  const parts = String(id ?? '').trim().replace(/-\d{8}$/, '').split('-').filter(Boolean);
+  const words: string[] = [], nums: string[] = [];
+  for (const part of parts) (/^\d+$/.test(part) ? nums : words).push(part);
+  if (!words.length) return '';
+  return words.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') + (nums.length ? ' ' + nums.join('.') : '');
+}
+// Subtitle under a game's name on its scores page: "<type> · built by <model>".
+function typeLine(game: Game | null | undefined): string {
+  const m = modelLabel(game?.model);
+  return [game?.type ? esc(game.type) : '', m ? `built by ${esc(m)}` : ''].filter(Boolean).join(' · ');
+}
+
 export function esc(s: unknown): string {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -32,7 +46,11 @@ function formatCountdown(ms: number): string {
 
 // Real image files (worker/public), not a data: URI, so link unfurlers (Slack, iMessage…)
 // can show the site icon next to "newtab.party". Generated from extension/icons/icon128.png.
-const FAVICON = `<link rel="icon" href="/favicon.ico" sizes="48x48">
+// Chrome extensions don't install on phones or tablets: hide every Chrome Web Store button there.
+const NO_CHROME_ON_MOBILE = `  @media (max-width: 600px), (hover: none) and (pointer: coarse) { .btn-install, a[href*="chromewebstore.google.com"] { display: none !important; } }`;
+
+const FAVICON = `<meta name="theme-color" content="#0b0b14">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" type="image/png" href="/favicon.png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">`;
 
@@ -128,8 +146,9 @@ ${FAVICON}
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; background: #080810; color: #e5e7eb; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
-  #app { display: flex; flex-direction: column; height: 100%; }
-  #topbar { display: flex; align-items: baseline; justify-content: space-between; padding: 0 16px; height: 40px; line-height: 40px; flex-shrink: 0; background: rgba(8,8,16,0.9); backdrop-filter: blur(8px); border-bottom: 1px solid rgba(255,255,255,0.07); gap: 12px; z-index: 10; overflow: visible; }
+  /* The topbar is fixed and opaque: iOS Home Screen web apps blur page content under the status bar unless a fixed bar owns the top edge. */
+  #app { display: flex; flex-direction: column; height: 100%; padding-top: 40px; }
+  #topbar { display: flex; align-items: baseline; justify-content: space-between; padding: 0 16px; height: 40px; line-height: 40px; position: fixed; top: 0; left: 0; right: 0; background: #0b0b14; border-bottom: 1px solid rgba(255,255,255,0.07); gap: 12px; z-index: 10; overflow: visible; }
   #game-title-wrap { position: relative; line-height: normal; display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   /* 🥳 goes home (today's game); the game name restarts the game at its title screen. */
   #game-brand { font-size: 13px; flex-shrink: 0; text-decoration: none; display: inline-block; padding: 6px; margin: -6px; transition: transform 0.12s ease; }
@@ -145,6 +164,7 @@ ${FAVICON}
   .btn-link:hover { color: rgba(255,255,255,0.75); }
   .btn-install { background: rgba(255,215,0,0.14); border: 1px solid rgba(255,215,0,0.38); color: #ffd700; font-size: 11px; font-weight: 700; cursor: pointer; padding: 5px 11px; border-radius: 5px; letter-spacing: 1px; transition: background 0.12s, transform 0.12s; text-decoration: none; text-transform: uppercase; font-family: inherit; white-space: nowrap; }
   .btn-install:hover { background: rgba(255,215,0,0.26); transform: translateY(-1px); }
+${NO_CHROME_ON_MOBILE}
   @media (max-width: 600px) {
     #game-title-wrap { flex: 1; min-width: 0; }
     #game-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -206,8 +226,8 @@ ${FAVICON}
     <span id="high-score"></span>
     <div class="topbar-actions">
       <a class="btn-install" href="https://chromewebstore.google.com/detail/newtabparty/hhledeikahmmaakcgcapeklbajaganbm" target="_blank" rel="noopener">+ Add to Chrome</a>
-      <a class="btn-link" href="/games">All games</a>
       <a class="btn-link" id="lb-link" href="/leaderboard">Leaderboard</a>
+      <a class="btn-link" href="/games">All games</a>
       <button class="btn-link" onclick="openAbout()">About</button>
     </div>
   </div>
@@ -831,6 +851,7 @@ ${FAVICON}
   .top-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 32px; }
   .btn-install { background: rgba(255,215,0,0.14); border: 1px solid rgba(255,215,0,0.38); color: #ffd700; font-size: 11px; font-weight: 700; padding: 7px 14px; border-radius: 5px; letter-spacing: 1px; transition: background 0.12s, transform 0.12s; text-decoration: none; text-transform: uppercase; white-space: nowrap; }
   .btn-install:hover { background: rgba(255,215,0,0.26); transform: translateY(-1px); }
+${NO_CHROME_ON_MOBILE}
   @media (max-width: 600px) { .btn-install { display: none; } }
   .daily-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 3px; color: rgba(255,255,255,0.25); margin-bottom: 6px; }
   .daily-game { font-size: 32px; font-weight: 800; letter-spacing: 1px; margin-bottom: 4px; }
@@ -883,7 +904,7 @@ ${REPORT_CSS}
     <div>
       <div class="daily-label">Today · ${fmtDate(today)}</div>
       <div class="daily-game">${esc(game?.name ?? 'No game configured')}</div>
-      <div class="daily-date">${esc(game?.type ?? '')}</div>
+      <div class="daily-date">${typeLine(game)}</div>
     </div>
   </div>
   ${game?.description ? `<div class="daily-desc">${esc(game.description)}</div>` : ''}
@@ -954,8 +975,9 @@ ${FAVICON}
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; background: #080810; color: #e5e7eb; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; overflow: hidden; overscroll-behavior: none; }
-  #app { display: flex; flex-direction: column; height: 100%; }
-  #topbar { display: flex; align-items: baseline; padding: 0 16px; height: 40px; line-height: 40px; flex-shrink: 0; background: rgba(8,8,16,0.9); backdrop-filter: blur(8px); border-bottom: 1px solid rgba(255,255,255,0.07); gap: 12px; z-index: 10; overflow: visible; }
+  /* The topbar is fixed and opaque: iOS Home Screen web apps blur page content under the status bar unless a fixed bar owns the top edge. */
+  #app { display: flex; flex-direction: column; height: 100%; padding-top: 40px; }
+  #topbar { display: flex; align-items: baseline; padding: 0 16px; height: 40px; line-height: 40px; position: fixed; top: 0; left: 0; right: 0; background: #0b0b14; border-bottom: 1px solid rgba(255,255,255,0.07); gap: 12px; z-index: 10; overflow: visible; }
   #game-title-wrap { position: relative; line-height: normal; display: flex; align-items: baseline; gap: 6px; min-width: 0; }
   /* 🥳 goes home (today's game); the game name restarts the game at its title screen. */
   #game-brand { font-size: 13px; flex-shrink: 0; text-decoration: none; display: inline-block; padding: 6px; margin: -6px; transition: transform 0.12s ease; }
@@ -972,6 +994,7 @@ ${FAVICON}
   .btn-link:hover { color: rgba(255,255,255,0.75); }
   .btn-install { background: rgba(255,215,0,0.14); border: 1px solid rgba(255,215,0,0.38); color: #ffd700; font-size: 11px; font-weight: 700; cursor: pointer; padding: 5px 11px; border-radius: 5px; letter-spacing: 1px; transition: background 0.12s, transform 0.12s; text-decoration: none; text-transform: uppercase; font-family: inherit; white-space: nowrap; }
   .btn-install:hover { background: rgba(255,215,0,0.26); transform: translateY(-1px); }
+${NO_CHROME_ON_MOBILE}
   #game-frame-wrap { flex: 1; position: relative; overflow: hidden; }
   #game-frame { width: 100%; height: 100%; border: none; display: block; }
   #loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #080810; color: rgba(255,255,255,0.25); font-size: 12px; letter-spacing: 2px; text-transform: uppercase; transition: opacity 0.3s; }
@@ -1023,8 +1046,8 @@ ${REPORT_CSS}
     <div class="topbar-actions">
       <a class="btn-install" href="https://chromewebstore.google.com/detail/newtabparty/hhledeikahmmaakcgcapeklbajaganbm" target="_blank" rel="noopener">+ Add to Chrome</a>
       <button class="btn-link" onclick="document.getElementById('scores-overlay').classList.add('open')">Scores</button>
-      <a class="btn-link" href="/games">All games</a>
       <a class="btn-link" href="/leaderboard">← Leaderboard</a>
+      <a class="btn-link" href="/games">All games</a>
     </div>
   </div>
   <div id="game-frame-wrap">
@@ -1041,7 +1064,7 @@ ${REPORT_CSS}
       <div>
         <div class="modal-label">${esc(dateLabel)}</div>
         <div class="modal-title">${esc(game.name)}</div>
-        <div class="modal-subtitle">${esc(game.type ?? '')}</div>
+        <div class="modal-subtitle">${typeLine(game)}</div>
       </div>
     </div>
     <table class="score-table">
