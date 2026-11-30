@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Pour Decisions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Lobster&display=swap" rel="stylesheet" />
+<style>
+  :root { --primary: #ffc04d; --secondary: #5ee0ff; --bg: #1b1411; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: #fff; font-family: system-ui, sans-serif; overflow: hidden; touch-action: none; overscroll-behavior: none; }
+  /* Vertical space the canvas must leave for the HUD (+ touch controls once body.touch is set). Only reserve what is shown. */
+  :root { --reserved: 56px; --side: 24px; }
+  body.touch { --reserved: 140px; }
+  #wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100dvh; gap: 8px; padding: 0 12px env(safe-area-inset-bottom); }
+  #hud { display: flex; gap: 18px; font-size: clamp(12px, 2.4vmin, 20px); opacity: .85; }
+  /* Logical size is W x H (below); CSS scales it to the space left after --reserved (height) and --side (width). */
+  canvas { display: block; width: min(100vw - var(--side), calc((100dvh - var(--reserved)) * (440 / 560))); height: auto; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  /* On-screen controls: hidden until the first touch, so desktop and TV stay clean. */
+  #touch-controls { display: none; gap: 10px; justify-content: center; width: 100%; }
+  body.touch #touch-controls { display: flex; }
+  .btn { height: 56px; min-width: 64px; flex: 1; max-width: 120px; border: 0; border-radius: 10px; font-size: 22px; color: #fff;
+         background: rgba(255,255,255,.12); user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+  .btn.held, .btn:active { background: var(--primary); }
+  .overlay { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; background: rgba(0,0,0,.82); z-index: 20; overflow-y: auto; touch-action: pan-y; }
+  .overlay.show { display: flex; }
+  .overlay h2 { margin: 0 0 10px; font-size: clamp(30px, 8vmin, 72px); color: var(--primary); }
+  .overlay p { max-width: 46ch; line-height: 1.5; font-size: clamp(13px, 1.2vmin + 9px, 22px); }
+  .overlay button { margin-top: 18px; padding: 14px 40px; font-size: clamp(14px, 1.2vmin + 10px, 22px); letter-spacing: 2px; text-transform: uppercase; border: 0; border-radius: 40px; background: var(--primary); color: var(--bg); cursor: pointer; }
+  .overlay button:hover { transform: translateY(-2px) scale(1.04); filter: brightness(1.08); }
+  /* Short landscape (phone sideways ~844x340, TV ~960x500): HUD in a left column, canvas full height,
+     touch controls in a right column. Split them per thumb (move left, action right) if the game has both. */
+  @media (orientation: landscape) and (max-height: 520px) {
+    :root, body.touch { --reserved: 16px; --side: 280px; }
+    #wrap { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+    #hud { flex-direction: column; gap: 4px; justify-self: end; text-align: right; }
+    #touch-controls { flex-direction: column; align-items: center; width: auto; justify-self: start; }
+    .btn { flex: 0 0 auto; width: 76px; height: 64px; }
+    .overlay { padding: 10px 20px; }
+    .overlay h2 { font-size: clamp(24px, 9vmin, 48px); margin-bottom: 4px; }
+    .overlay p { margin: 4px 0; }
+    .overlay button { margin-top: 8px; }
+  }
+
+  /* Tap/drag game: no buttons, just a one-line gesture hint on touch devices. */
+  body.touch { --reserved: 96px; }
+  #touch-controls .hint { font-size: 14px; opacity: .75; text-align: center; padding: 6px 0; }
+  canvas { cursor: pointer; }
+  /* Title screen: dark backdrop with a soft glow in the primary color, themed font. */
+  #start-overlay { background: radial-gradient(70% 55% at 50% 42%, color-mix(in srgb, var(--primary) 26%, transparent), transparent 72%), #0c0a0f; }
+  #start-overlay h2, #start-overlay button, #over-overlay h2 { font-family: 'Lobster', Georgia, serif; }
+  #start-overlay h2 { font-size: clamp(30px, 9vmin, 68px); line-height: 1; text-shadow: 0 4px 30px rgba(0,0,0,.7); }
+  @media (orientation: landscape) and (max-height: 520px) {
+    :root, body.touch { --reserved: 16px; --side: 280px; }
+    #touch-controls .hint { max-width: 120px; }
+    #start-overlay h2 { font-size: clamp(24px, 10vmin, 44px); }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud"><span id="score">Score: 0</span><span id="best">Best: 0</span></div>
+  <canvas id="game" width="440" height="560"></canvas>
+  <!-- Touch-only: buttons for every keyboard action, or a one-line gesture hint. -->
+  <div id="touch-controls"><span class="hint">Hold to pour, release to stop</span></div>
+</div>
+<div id="start-overlay" class="overlay show">
+  <img src="logos/pour-decisions.png" alt="Pour Decisions" onload="this.nextElementSibling.style.display='none'" onerror="this.remove()" style="display:block;width:min(82%,400px);max-height:40vh;margin:0 auto 12px;object-fit:contain;filter:drop-shadow(0 6px 18px rgba(0,0,0,.45));">
+  <h2>Pour Decisions</h2>
+  <p>Hold anywhere (or any key) to pour, let go to stop. One pour per glass: land the drink on the line once the foam settles. Three bad pours or spills and you are cut off.</p>
+  <button id="start-btn">Play</button>
+</div>
+<div id="over-overlay" class="overlay">
+  <h2 id="over-title">Game over</h2>
+  <p id="over-msg"></p>
+  <p id="over-score">Score: 0</p>
+  <button id="restart-btn">Play again</button>
+</div>
+<script>
+(() => {
+  // ── Boilerplate: focus, canvas, input, loop, scoring. Game logic goes in the marked section. ──
+  function grabFocus() { try { window.focus(); } catch (e) {} }
+  window.addEventListener('load', grabFocus);
+  window.addEventListener('pointerdown', grabFocus);
+  window.addEventListener('touchstart', () => {
+    document.body.classList.add('touch');
+    // Back-swipe guard: a stray edge swipe would leave the arcade; re-push so it lands back here.
+    try { history.pushState({ game: 1 }, '', location.href); } catch (e) {}
+    window.addEventListener('popstate', () => { try { history.pushState({ game: 1 }, '', location.href); } catch (e) {} });
+  }, { once: true, passive: true });
+
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const W = 440, H = 560;                       // logical resolution: ALL game math uses these
+  let _fitW = 0;
+  function fitCanvas() {                            // crisp at any devicePixelRatio; CSS decides the size
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssW = canvas.getBoundingClientRect().width || W;
+    const pw = Math.max(1, Math.round(cssW * dpr));
+    if (pw === _fitW) return;                       // only touch the backing store when the size really changed
+    _fitW = pw;
+    canvas.width = pw;
+    canvas.height = Math.max(1, Math.round(cssW * (H / W) * dpr));
+    ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  }
+  fitCanvas(); addEventListener('resize', fitCanvas);
+  // Layout can change without a window resize (body.touch reveals the controls): refit then too.
+  // rAF-deferred so resizing the backing store never re-enters the observer ("ResizeObserver loop" errors).
+  if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(fitCanvas)).observe(canvas);
+  // Screen → logical coordinates for pointer/touch input.
+  const toLogical = (clientX, clientY) => { const r = canvas.getBoundingClientRect(); return { x: (clientX - r.left) * (W / r.width), y: (clientY - r.top) * (H / r.height) }; };
+
+  const keys = {}, held = {};                       // keyboard state + on-screen button state
+  addEventListener('keydown', e => { keys[e.key] = true; if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault();
+    if (e.key === 'Enter') { if (startOverlay.classList.contains('show')) startBtn.click(); else if (overOverlay.classList.contains('show')) restartBtn.click(); } });
+  addEventListener('keyup', e => { keys[e.key] = false; });
+  function holdBtn(id, key) {                       // mouse + touch, multi-touch safe
+    const el = document.getElementById(id);
+    const dn = e => { e.preventDefault(); held[key] = true; el.classList.add('held'); };
+    const up = e => { e.preventDefault(); held[key] = false; el.classList.remove('held'); };
+    el.addEventListener('mousedown', dn); el.addEventListener('mouseup', up); el.addEventListener('mouseleave', up);
+    el.addEventListener('touchstart', dn, { passive: false }); el.addEventListener('touchend', up, { passive: false }); el.addEventListener('touchcancel', up, { passive: false });
+  }
+  const left  = () => keys['ArrowLeft'] || keys['a'] || held.left;
+  const right = () => keys['ArrowRight'] || keys['d'] || held.right;
+  const fire  = () => keys[' '] || held.fire;
+
+  // Scoring: the integer on screen IS the leaderboard value. No scaling. Post once per game end.
+  let _hi = 0;
+  function postHi(n) {
+    n = Math.max(0, Math.round(Number(n) || 0));
+    if (n > _hi) _hi = n;
+    try { window.parent.postMessage({ highScore: n }, '*'); } catch (e) {}
+  }
+  // Best = the leaderboard's top score, sent by newtab.party as postMessage({ leaderboardBest }).
+  // Opened on its own, the game keeps this session's best.
+  window.addEventListener('message', (e) => {
+    const b = Math.round(Number(e.data && e.data.leaderboardBest) || 0);
+    if (b > _hi) { _hi = b; const el = document.getElementById('best'); if (el) el.textContent = 'Best: ' + _hi.toLocaleString(); }
+  });
+
+  const startOverlay = document.getElementById('start-overlay'), overOverlay = document.getElementById('over-overlay');
+  const startBtn = document.getElementById('start-btn'), restartBtn = document.getElementById('restart-btn');
+  let running = false;
+  function start() { startOverlay.classList.remove('show'); overOverlay.classList.remove('show'); grabFocus(); reset(); running = true; }
+  function gameOver(title, msg) {
+    running = false;
+    postHi(score);
+    document.getElementById('over-title').textContent = title;
+    document.getElementById('over-msg').textContent = msg;
+    document.getElementById('over-score').textContent = 'Score: ' + score.toLocaleString() + (score >= _hi && score > 0 ? ' · new best!' : '');
+    document.getElementById('best').textContent = 'Best: ' + _hi.toLocaleString();
+    overOverlay.classList.add('show');
+  }
+  startBtn.addEventListener('click', start); restartBtn.addEventListener('click', start);
+
+  // Fixed-step simulation: identical game speed at 60 / 120 / 144 Hz displays.
+  const STEP_MS = 1000 / 60;
+  let _acc = 0, _lastT = 0;
+  function loop(now) {
+    if (!_lastT) _lastT = now;
+    _acc += Math.min(now - _lastT, 250);            // clamp long stalls (hidden tab)
+    _lastT = now;
+    let n = 0;
+    while (_acc >= STEP_MS && n < 4) { if (running) step(now); _acc -= STEP_MS; n++; }
+    if (n === 4) _acc = 0;
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ===== GAME-SPECIFIC SECTION =====
+  let score = 0, round = 0, strikes = 0, streak = 0, phase = 'ready', phT = 0, G = null, drink = null, liq = 0, foam = 0, queue = [], flowT = 0, holding = false, targetU = 0.7, tol = 9, resMsg = '', resPts = 0, resKind = '', tilt = 0, drops = [], tick = 0;
+  const GX = 220, GB = 486, GH = 250, SPOUT = 168, N = 120;
+  const GLASSES = [
+    { n: 'tumbler', p: [[0, 52], [1, 56]] }, { n: 'pint', p: [[0, 36], [1, 58]] },
+    { n: 'flask', p: [[0, 74], [0.5, 44], [1, 22]] }, { n: 'hourglass', p: [[0, 54], [0.5, 22], [1, 54]] },
+    { n: 'coupe', p: [[0, 15], [0.38, 17], [0.62, 60], [1, 84]] }, { n: 'vase', p: [[0, 30], [0.3, 64], [0.7, 28], [1, 48]] }];
+  const DRINKS = [
+    { n: 'Water', c: '#6fd0ff', fc: '#fff', foam: 0, decay: 0, delay: 12, rate: 1 },
+    { n: 'Lager', c: '#f5b83d', fc: '#fff6dc', foam: 0.55, decay: 0.012, delay: 12, rate: 1 },
+    { n: 'Maple syrup', c: '#b5651d', fc: '#fff', foam: 0, decay: 0, delay: 30, rate: 0.62 },
+    { n: 'Stout', c: '#3a2218', fc: '#e8d3a8', foam: 0.9, decay: 0.008, delay: 12, rate: 0.92 },
+    { n: 'Champagne', c: '#f7e7a1', fc: '#fffdf2', foam: 1.5, decay: 0.03, delay: 10, rate: 1.15 }];
+  const $score = document.getElementById('score');
+  const setScore = () => { $score.textContent = 'Score: ' + score.toLocaleString(); };
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+
+  function hw(g, u) { const p = g.p; for (let i = 1; i < p.length; i++) if (u <= p[i][0]) { const t = (u - p[i - 1][0]) / (p[i][0] - p[i - 1][0]); return p[i - 1][1] + (p[i][1] - p[i - 1][1]) * t; } return p[p.length - 1][1]; }
+  function prep(g) { g.cum = [0]; for (let i = 0; i < N; i++) { const w = hw(g, (i + 0.5) / N); g.cum.push(g.cum[i] + w * w); } g.cap = g.cum[N]; return g; }
+  function uOf(v) { const c = G.cum; if (v >= G.cap) return 1; let i = 0; while (c[i + 1] < v) i++; return (i + (v - c[i]) / (c[i + 1] - c[i])) / N; }
+  GLASSES.forEach(prep);
+  const yOf = u => GB - u * GH;
+
+  function newRound() {
+    round++;
+    G = round <= 2 ? GLASSES[round - 1] : GLASSES[Math.floor(Math.random() * Math.min(GLASSES.length, 1 + Math.ceil(round / 2)))];
+    drink = round === 1 ? DRINKS[0] : DRINKS[Math.floor(Math.random() * Math.min(DRINKS.length, 1 + Math.floor(round / 2)))];
+    targetU = 0.45 + Math.random() * 0.42; tol = Math.max(3.5, 9 - round * 0.35);
+    liq = 0; foam = 0; queue = new Array(drink.delay).fill(0); flowT = 0; holding = false; phase = 'ready'; phT = 0; drops = [];
+  }
+  function reset() { score = 0; round = 0; strikes = 0; streak = 0; tilt = 0; setScore(); newRound(); }
+
+  function finish(kind, msg, pts) { resKind = kind; resMsg = msg; resPts = pts; score += pts; setScore(); phase = 'result'; phT = 0; }
+  function judge() {
+    const u = uOf(liq), err = Math.abs(u - targetU) * 100, over = u > targetU;
+    let pts = Math.max(0, Math.round(100 - err * 10));
+    if (err > tol) { strikes++; streak = 0; finish('bad', (over ? pick(['I said to the LINE.', 'Do I look like I ordered a large?']) : pick(['Is this a free sample?', 'I can see the bottom from here.'])) + '  Off by ' + err.toFixed(1) + '%', pts); }
+    else if (err <= 1.5) { streak++; pts = Math.round(pts * (1 + Math.min(streak, 4) * 0.5)); finish('perfect', pick(["Chef's kiss.", 'Now THAT is a pour.', 'Suspiciously professional.']) + '  Off by ' + err.toFixed(1) + '%', pts); }
+    else { streak = 0; finish('ok', pick(["Fine. It's fine.", 'Close enough. Barely.', "I've had worse. Here, even."]) + '  Off by ' + err.toFixed(1) + '%', pts); }
+  }
+  function step() {
+    tick++;
+    tilt += ((phase === 'pour' && holding ? 1 : 0) - tilt) * 0.2;
+    for (const d of drops) { d.x += d.vx; d.y += d.vy; d.vy += 0.25; } drops = drops.filter(d => d.y < H + 10);
+    if (phase === 'result') { phT++; if (phT > 115) { if (strikes >= 3) gameOver('Cut off', "Three strikes. You've been moved to coat check after " + round + ' order' + (round === 1 ? '' : 's') + '.'); else newRound(); } return; }
+    if (phase === 'ready') { if (holding) phase = 'pour'; else return; }
+    let inflow = 0;
+    if (phase === 'pour') { if (holding) { flowT++; inflow = Math.min(1, 0.35 + flowT / 45) * drink.rate * G.cap / 185; } else phase = 'settle'; }
+    queue.push(inflow); const x = queue.shift();
+    liq += x; foam += x * drink.foam;
+    const pending = queue.some(q => q > 0);
+    const d = foam * (phase === 'settle' && !pending ? 0.06 : drink.decay); foam -= d; liq += d * 0.2;
+    if (liq + foam > G.cap) {
+      strikes++; streak = 0; holding = false;
+      for (let i = 0; i < 26; i++) drops.push({ x: GX + (Math.random() < 0.5 ? -1 : 1) * hw(G, 1), y: GB - GH, vx: (Math.random() - 0.5) * 4, vy: -Math.random() * 3, c: foam > 2 ? drink.fc : drink.c });
+      finish('spill', pick(["You're mopping that.", 'That is coming out of your tips.', 'The floor did not order one.']), 0); return;
+    }
+    if (phase === 'settle' && !pending && foam < G.cap * 0.004) judge();
+  }
+  const press = () => { if (!running) return; if (phase === 'result') { if (phT > 30) phT = 999; return; } if (phase === 'ready') holding = true; };
+  const release = () => { holding = false; };
+  addEventListener('keydown', e => { if (!e.repeat && e.key !== 'Enter' && e.key !== 'Tab' && !e.metaKey && !e.ctrlKey) press(); });
+  addEventListener('keyup', release);
+  addEventListener('pointerdown', e => { if (e.target && e.target.closest && e.target.closest('button')) return; press(); });
+  addEventListener('pointerup', release); addEventListener('pointercancel', release); addEventListener('blur', release);
+
+  // ── Art ──
+  const TAU = Math.PI * 2, CUSTX = 66;
+  const bgC = document.createElement('canvas'); bgC.width = W * 2; bgC.height = H * 2;
+  function bottle(g, x, y, w, h, col, label) {             // standing bottle, base at (x, y)
+    const bg = g.createLinearGradient(x - w / 2, 0, x + w / 2, 0); bg.addColorStop(0, 'rgba(0,0,0,.45)'); bg.addColorStop(0.3, 'rgba(255,255,255,.28)'); bg.addColorStop(1, 'rgba(0,0,0,.4)');
+    const shape = () => { g.beginPath(); g.moveTo(x - w / 2, y); g.lineTo(x - w / 2, y - h * 0.55); g.quadraticCurveTo(x - w / 2, y - h * 0.72, x - w * 0.16, y - h * 0.78); g.lineTo(x - w * 0.16, y - h); g.lineTo(x + w * 0.16, y - h); g.lineTo(x + w * 0.16, y - h * 0.78); g.quadraticCurveTo(x + w / 2, y - h * 0.72, x + w / 2, y - h * 0.55); g.lineTo(x + w / 2, y); g.closePath(); };
+    g.fillStyle = col; shape(); g.fill(); g.fillStyle = bg; shape(); g.fill();
+    g.fillStyle = label; g.fillRect(x - w / 2 + 1.5, y - h * 0.46, w - 3, h * 0.26); g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(x - w / 2 + 4, y - h * 0.38, w - 8, 2);
+    g.fillStyle = '#c9a34a'; g.fillRect(x - w * 0.19, y - h - 3, w * 0.38, 5);
+  }
+  (function paintBar() {
+    const g = bgC.getContext('2d'); g.scale(2, 2);
+    const wall = g.createLinearGradient(0, 0, 0, GB); wall.addColorStop(0, '#1d2a2c'); wall.addColorStop(1, '#2c1b16'); g.fillStyle = wall; g.fillRect(0, 0, W, H);
+    for (let x = 0; x < W; x += 44) { g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(x, 130, 2, GB); g.fillStyle = 'rgba(255,255,255,.03)'; g.fillRect(x + 2, 130, 2, GB); }      // paneling
+    const mir = g.createLinearGradient(0, 56, 0, 122); mir.addColorStop(0, '#31474a'); mir.addColorStop(1, '#1a2a2d'); g.fillStyle = mir; g.fillRect(8, 58, W - 16, 64);      // back-bar mirror
+    g.fillStyle = 'rgba(255,255,255,.06)'; g.beginPath(); g.moveTo(60, 58); g.lineTo(120, 58); g.lineTo(70, 122); g.lineTo(10, 122); g.closePath(); g.fill();
+    const bs = [['#2f6f4a', '#f3ead2'], ['#8a4a1c', '#f7d98a'], ['#7a1f2e', '#f3ead2'], ['#1f3f7a', '#e8e8f0'], ['#c9a227', '#2a1a14'], ['#3a2a55', '#f0c6d8'], ['#2f6f6f', '#f3ead2'], ['#6b2f1a', '#f7d98a'], ['#254a2f', '#e8e8f0'], ['#8a1c4a', '#f3ead2']];
+    bs.forEach((b, i) => bottle(g, 30 + i * 42, 122, 18 + (i % 3) * 3, 48 + (i * 7) % 14, b[0], b[1]));
+    const sh = g.createLinearGradient(0, 120, 0, 132); sh.addColorStop(0, '#7a4a26'); sh.addColorStop(1, '#3a2010'); g.fillStyle = sh; g.fillRect(0, 120, W, 12); g.fillStyle = 'rgba(255,210,150,.4)'; g.fillRect(0, 120, W, 1.5);
+    for (const lx of [CUSTX + 6, W - 46]) {                                            // pendant lamps
+      g.strokeStyle = '#111'; g.lineWidth = 2; g.beginPath(); g.moveTo(lx, 132); g.lineTo(lx, 168); g.stroke();
+      const cone = g.createLinearGradient(0, 180, 0, GB); cone.addColorStop(0, 'rgba(255,205,120,.22)'); cone.addColorStop(1, 'rgba(255,205,120,0)');
+      g.fillStyle = cone; g.beginPath(); g.moveTo(lx - 16, 184); g.lineTo(lx + 16, 184); g.lineTo(lx + 110, GB); g.lineTo(lx - 110, GB); g.closePath(); g.fill();
+      g.fillStyle = '#c0841f'; g.beginPath(); g.moveTo(lx - 20, 186); g.quadraticCurveTo(lx, 150, lx + 20, 186); g.closePath(); g.fill(); g.fillStyle = '#fff3c4'; g.beginPath(); g.ellipse(lx, 186, 13, 4, 0, 0, TAU); g.fill();
+    }
+    // the bar top
+    const top = g.createLinearGradient(0, GB, 0, H); top.addColorStop(0, '#9a5e30'); top.addColorStop(0.12, '#7a4622'); top.addColorStop(1, '#3d2110'); g.fillStyle = top; g.fillRect(0, GB, W, H - GB);
+    g.strokeStyle = 'rgba(40,18,6,.35)'; g.lineWidth = 1; for (let i = 0; i < 9; i++) { const y = GB + 10 + i * 8; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(120, y + 4 - (i % 3) * 3, 300, y - 4 + (i % 2) * 5, W, y + 1); g.stroke(); }
+    g.fillStyle = 'rgba(255,225,170,.55)'; g.fillRect(0, GB, W, 2);
+    g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(GX, GB + 7, 98, 9, 0, 0, TAU); g.fill();
+    g.fillStyle = '#2f5a4a'; g.beginPath(); g.ellipse(GX, GB + 4, 92, 8, 0, 0, TAU); g.fill(); g.strokeStyle = '#e8d9a8'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(GX, GB + 4, 84, 6, 0, 0, TAU); g.stroke();   // coaster
+  })();
+  function glassPath() {
+    ctx.beginPath(); ctx.moveTo(GX - hw(G, 0), GB);
+    for (let i = 1; i <= 40; i++) ctx.lineTo(GX - hw(G, i / 40), yOf(i / 40));
+    for (let i = 40; i >= 0; i--) ctx.lineTo(GX + hw(G, i / 40), yOf(i / 40));
+    ctx.closePath();
+  }
+  function customer() {                                    // mood: waiting, watching, pleased, meh, furious
+    const mood = phase === 'result' ? (resKind === 'perfect' ? 2 : resKind === 'ok' ? 3 : 4) : phase === 'ready' ? 0 : 1;
+    const x = CUSTX, y = 372 + (mood === 4 ? Math.sin(phT * 0.8) * 1.5 : mood === 2 ? -Math.abs(Math.sin(phT * 0.2)) * 4 : 0), hue = (round * 47) % 360;
+    ctx.fillStyle = 'hsl(' + hue + ',45%,38%)'; ctx.beginPath(); ctx.moveTo(x - 58, GB); ctx.quadraticCurveTo(x - 54, y + 42, x - 16, y + 34); ctx.lineTo(x + 16, y + 34); ctx.quadraticCurveTo(x + 54, y + 42, x + 58, GB); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'hsl(' + hue + ',45%,28%)'; ctx.beginPath(); ctx.moveTo(x - 12, y + 34); ctx.lineTo(x, y + 54); ctx.lineTo(x + 12, y + 34); ctx.closePath(); ctx.fill();
+    const skin = ['#f6cfa8', '#c98d5e', '#8a5a3a', '#f1bfa0'][round % 4];
+    ctx.fillStyle = skin; ctx.fillRect(x - 9, y + 20, 18, 18); ctx.beginPath(); ctx.arc(x, y, 30, 0, TAU); ctx.fill();
+    ctx.fillStyle = mood === 4 ? 'rgba(230,60,40,.35)' : 'rgba(0,0,0,0)'; ctx.beginPath(); ctx.arc(x, y, 30, 0, TAU); ctx.fill();
+    ctx.fillStyle = ['#2a1a14', '#d9b24a', '#7a3a1c', '#c8c8d0'][(round * 3) % 4];
+    if (round % 3 === 0) { ctx.beginPath(); ctx.arc(x, y - 6, 31, Math.PI * 1.05, Math.PI * 1.95); ctx.quadraticCurveTo(x, y - 22, x - 30, y - 11); ctx.fill(); }
+    else if (round % 3 === 1) { ctx.beginPath(); ctx.arc(x, y - 4, 32, Math.PI, 0); ctx.lineTo(x + 34, y + 24); ctx.lineTo(x + 24, y + 2); ctx.quadraticCurveTo(x, y - 20, x - 24, y + 2); ctx.lineTo(x - 34, y + 24); ctx.closePath(); ctx.fill(); }
+    else { ctx.fillRect(x - 24, y - 37, 48, 13); ctx.fillRect(x - 33, y - 26, 66, 6); }
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2a1a14'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+    const look = phase === 'pour' || phase === 'settle' ? 3 : 0, ey = y - 2;
+    for (const s of [-1, 1]) {
+      if (mood === 2) { ctx.beginPath(); ctx.arc(x + s * 11, ey + 1, 5, Math.PI, 0); ctx.stroke(); continue; }
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(x + s * 11, ey, 6.5, mood === 1 ? 8 : mood === 3 ? 4 : 6.5, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#2a1a14'; ctx.beginPath(); ctx.arc(x + s * 11 + look, ey + (mood === 1 ? 2 : 0), 3, 0, TAU); ctx.fill();
+      if (mood === 4) { ctx.beginPath(); ctx.moveTo(x + s * 19, ey - 13); ctx.lineTo(x + s * 4, ey - 7); ctx.stroke(); }
+      if (mood === 3) { ctx.beginPath(); ctx.moveTo(x + s * 4, ey - 9); ctx.lineTo(x + s * 18, ey - 9); ctx.stroke(); }
+    }
+    ctx.fillStyle = '#2a1a14';
+    if (mood === 2) { ctx.beginPath(); ctx.arc(x, y + 11, 10, 0.1, Math.PI - 0.1); ctx.closePath(); ctx.fill(); }
+    else if (mood === 4) { ctx.beginPath(); ctx.ellipse(x, y + 16, 9, 7, 0, 0, TAU); ctx.fill(); ctx.fillStyle = '#e8566a'; ctx.beginPath(); ctx.ellipse(x, y + 19, 5, 3, 0, 0, TAU); ctx.fill(); }
+    else if (mood === 1) { ctx.beginPath(); ctx.ellipse(x + 2, y + 15, 4.5, 5.5, 0, 0, TAU); ctx.fill(); }
+    else if (mood === 3) { ctx.beginPath(); ctx.moveTo(x - 8, y + 16); ctx.quadraticCurveTo(x, y + 12, x + 9, y + 17); ctx.stroke(); }
+    else { ctx.beginPath(); ctx.moveTo(x - 7, y + 15); ctx.quadraticCurveTo(x, y + 19, x + 7, y + 15); ctx.stroke(); }
+  }
+  function draw() {
+    ctx.drawImage(bgC, 0, 0, W, H);
+    if (!G) return;
+    customer();
+    const uL = uOf(liq), uF = uOf(liq + foam), surfY = yOf(uF), liqY = yOf(uL), full = G.cap / 185, pouring = queue.length && queue[0] > 0;
+    // back of the glass
+    ctx.save(); glassPath(); ctx.fillStyle = 'rgba(200,235,255,.09)'; ctx.fill(); ctx.restore();
+    // the pour: one segment per step still in the air
+    const len = surfY - SPOUT, dl = queue.length;
+    for (let j = 0; j < dl; j++) if (queue[j] > 0) { const w = 3 + 6 * Math.min(1, queue[j] / full), y0 = SPOUT + (1 - (j + 1) / dl) * len, wob = Math.sin(tick * 0.5 + j) * 0.6;
+      ctx.fillStyle = drink.c; ctx.fillRect(GX - w / 2 + wob, y0, w, len / dl + 1); ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.fillRect(GX - w / 2 + wob + 1, y0, Math.max(1, w * 0.25), len / dl + 1); }
+    // liquid + foam, clipped to the glass
+    ctx.save(); glassPath(); ctx.clip();
+    if (liq > 0) {
+      const lg = ctx.createLinearGradient(0, liqY, 0, GB); lg.addColorStop(0, drink.c); lg.addColorStop(1, 'rgba(0,0,0,.45)');
+      ctx.fillStyle = drink.c; ctx.beginPath(); ctx.moveTo(0, GB);
+      for (let x = GX - 90; x <= GX + 90; x += 6) ctx.lineTo(x, liqY + (pouring ? Math.sin(x * 0.12 + tick * 0.4) * 2 : 0));
+      ctx.lineTo(W, GB); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 0.5; ctx.fillStyle = lg; ctx.fill(); ctx.globalAlpha = 1;
+      const edge = ctx.createLinearGradient(GX - 90, 0, GX + 90, 0); edge.addColorStop(0, 'rgba(0,0,0,.28)'); edge.addColorStop(0.3, 'rgba(255,255,255,.08)'); edge.addColorStop(1, 'rgba(0,0,0,.3)'); ctx.fillStyle = edge; ctx.fillRect(GX - 90, liqY, 180, GB - liqY);
+      if (drink.foam > 0 || drink.n === 'Water') { ctx.fillStyle = 'rgba(255,255,255,.55)'; const nb = drink.foam > 1 ? 22 : drink.foam > 0 ? 12 : 4;        // bubbles
+        for (let i = 0; i < nb; i++) { const sp = 0.6 + (i % 5) * 0.25, t = (tick * sp * 0.012 + i * 0.37) % 1, by = GB - t * (GB - liqY), bx = GX + Math.sin(i * 12.9) * hw(G, t * uL) * 0.8 + Math.sin(tick * 0.05 + i) * 2; if (by > liqY + 3) { ctx.beginPath(); ctx.arc(bx, by, 1 + (i % 3) * 0.6, 0, TAU); ctx.fill(); } } }
+      ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(GX - 90, liqY, 180, 2);
+    }
+    if (foam > G.cap * 0.004) { ctx.fillStyle = drink.fc; ctx.fillRect(GX - 90, surfY + 4, 180, liqY - surfY - 3);
+      for (let x = GX - 90; x <= GX + 90; x += 11) { ctx.beginPath(); ctx.arc(x + Math.sin(x) * 2, surfY + 5, 7.5 + Math.sin(x * 1.7 + tick * 0.08) * 1.5, 0, TAU); ctx.fill(); }
+      ctx.fillStyle = 'rgba(160,120,60,.14)'; for (let i = 0; i < 16; i++) { const fx = GX + Math.sin(i * 7.3) * 78, fy = surfY + 8 + ((i * 13) % Math.max(4, liqY - surfY - 8)); ctx.beginPath(); ctx.arc(fx, fy, 2.4, 0, TAU); ctx.fill(); } }
+    if (pouring && liq + foam > 0) { ctx.fillStyle = 'rgba(255,255,255,.6)'; for (let i = 0; i < 5; i++) { const a = (tick * 0.3 + i * 1.3) % 3.14; ctx.beginPath(); ctx.arc(GX + Math.cos(a) * 12 * (i % 2 ? 1 : -1), surfY - Math.sin(a) * 9, 1.8, 0, TAU); ctx.fill(); } }
+    ctx.restore();
+    // glass: thick base, edges, shine
+    ctx.fillStyle = 'rgba(210,240,255,.5)'; ctx.beginPath(); ctx.roundRect(GX - hw(G, 0) - 3, GB - 2, hw(G, 0) * 2 + 6, 9, 3); ctx.fill();
+    ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(190,230,255,.3)'; glassPath(); ctx.stroke(); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.85)'; glassPath(); ctx.stroke();
+    ctx.save(); glassPath(); ctx.clip(); ctx.strokeStyle = 'rgba(255,255,255,.3)'; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.beginPath();
+    for (let i = 3; i <= 37; i++) { const u = i / 40, x = GX - hw(G, u) + 11, y = yOf(u); i === 3 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.14)'; ctx.lineWidth = 3; ctx.beginPath(); for (let i = 6; i <= 30; i++) { const u = i / 40, x = GX + hw(G, u) - 9, y = yOf(u); i === 6 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke(); ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(GX, GB - GH, hw(G, 1), 4, 0, 0, TAU); ctx.stroke();
+    // the bottle in your hand
+    ctx.save(); ctx.translate(GX + 2 + (1 - tilt) * 50, SPOUT - 53 + (1 - tilt) * 20); ctx.rotate(-0.35 - tilt * 0.95);
+    const bc = { Water: '#bfe6f5', Lager: '#2f6f4a', 'Maple syrup': '#8a5a2a', Stout: '#1a1512', Champagne: '#254a2f' }[drink.n];
+    const bg = ctx.createLinearGradient(0, -8, 0, 32); bg.addColorStop(0, 'rgba(255,255,255,.4)'); bg.addColorStop(0.35, 'rgba(255,255,255,0)'); bg.addColorStop(1, 'rgba(0,0,0,.4)');
+    const bp = () => { ctx.beginPath(); ctx.moveTo(60, -8); ctx.lineTo(-4, -8); ctx.quadraticCurveTo(-18, -8, -24, 4); ctx.lineTo(-52, 5); ctx.lineTo(-52, 19); ctx.lineTo(-24, 20); ctx.quadraticCurveTo(-18, 32, -4, 32); ctx.lineTo(60, 32); ctx.quadraticCurveTo(66, 12, 60, -8); ctx.closePath(); };
+    ctx.fillStyle = bc; bp(); ctx.fill(); ctx.fillStyle = bg; bp(); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 1.5; bp(); ctx.stroke();
+    ctx.fillStyle = '#f3ead2'; ctx.fillRect(4, -7, 40, 38); ctx.fillStyle = drink.c; ctx.beginPath(); ctx.arc(24, 12, 11, 0, TAU); ctx.fill(); ctx.strokeStyle = '#2a1a14'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = drink.n === 'Champagne' ? '#d9b24a' : '#c9a34a'; ctx.fillRect(-54, 3, 9, 18); ctx.restore();
+    // the line
+    const ty = yOf(targetU), tw = hw(G, targetU) + 16, band = tol / 100 * GH;
+    ctx.fillStyle = 'rgba(94,224,255,.14)'; ctx.fillRect(GX - tw, ty - band, tw * 2, band * 2);
+    ctx.strokeStyle = 'rgba(94,224,255,.45)'; ctx.lineWidth = 1; ctx.strokeRect(GX - tw, ty - band, tw * 2, band * 2);
+    ctx.setLineDash([8, 6]); ctx.lineDashOffset = -tick / 3; ctx.strokeStyle = '#5ee0ff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(GX - tw, ty); ctx.lineTo(GX + tw, ty); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#5ee0ff'; ctx.beginPath(); ctx.moveTo(GX + tw + 4, ty); ctx.lineTo(GX + tw + 13, ty - 6); ctx.lineTo(GX + tw + 13, ty + 6); ctx.closePath(); ctx.fill();
+    ctx.font = '900 12px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillText('THE LINE', GX + tw + 17, ty + 4);
+    for (const d of drops) { ctx.fillStyle = d.c; ctx.beginPath(); ctx.arc(d.x, d.y, 4, 0, TAU); ctx.fill(); }
+    // order ticket + strikes
+    ctx.save(); ctx.translate(14, 10); ctx.rotate(-0.025); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(3, 4, 196, 42); ctx.fillStyle = '#fbf3dc'; ctx.fillRect(0, 0, 196, 42);
+    ctx.fillStyle = '#d43c2c'; ctx.fillRect(0, 0, 5, 42); ctx.fillStyle = '#2a1a14'; ctx.font = '900 15px system-ui, sans-serif'; ctx.fillText('#' + round + '  ' + drink.n, 14, 18);
+    ctx.font = '600 11px system-ui, sans-serif'; ctx.fillStyle = '#6a5a4a'; ctx.fillText(drink.foam ? 'Foam settles. Plan for it.' : drink.delay > 20 ? 'Slow. Keeps dribbling.' : 'To the line, please.', 14, 34); ctx.restore();
+    ctx.fillStyle = 'rgba(10,6,4,.6)'; ctx.beginPath(); ctx.roundRect(W - 98, 12, 86, 34, 17); ctx.fill();
+    ctx.textAlign = 'center'; ctx.font = '900 22px system-ui, sans-serif';
+    for (let i = 0; i < 3; i++) { ctx.fillStyle = i < strikes ? '#ff4d4d' : 'rgba(255,255,255,.2)'; ctx.fillText('✗', W - 79 + i * 24, 37); }
+    if (streak > 0) { ctx.textAlign = 'right'; ctx.font = '800 12px system-ui, sans-serif'; ctx.fillStyle = '#ffc04d'; ctx.fillText('streak x' + (1 + Math.min(streak, 4) * 0.5), W - 14, 150); }
+    ctx.textAlign = 'center';
+    if (phase === 'ready') { ctx.fillStyle = 'rgba(255,255,255,' + (0.6 + 0.3 * Math.sin(tick / 12)) + ')'; ctx.font = '800 15px system-ui, sans-serif'; ctx.fillText('HOLD to pour, let go to stop', GX, H - 26); }
+    if (phase === 'result') {
+      ctx.fillStyle = 'rgba(15,10,8,.9)'; ctx.fillRect(0, H - 62, W, 62); ctx.fillStyle = resKind === 'perfect' ? '#ffe27a' : resKind === 'ok' ? '#5ee0ff' : '#ff6b6b'; ctx.fillRect(0, H - 64, W, 3);
+      ctx.font = '800 14px system-ui, sans-serif'; ctx.fillText(resMsg, GX, H - 38);
+      ctx.fillStyle = '#fff'; ctx.font = '800 15px system-ui, sans-serif'; ctx.fillText('+' + resPts + (resKind === 'spill' || resKind === 'bad' ? '   ·   STRIKE ' + strikes + ' of 3' : ''), GX, H - 15);
+    }
+  }
+  // =========================================================================
+
+  reset();
+  requestAnimationFrame(loop);                      // started exactly once per page load
+})();
+</script>
+</body>
+</html>

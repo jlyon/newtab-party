@@ -1,12 +1,11 @@
 {
   "version": 1,
-  "scheduleEpoch": "2026-11-25",
+  "scheduleEpoch": "2026-12-01",
   "schedule": [
-    "ring-rash",
-    "save-room-for-pie",
-    "stanchion-impossible",
-    "weiners-and-tubs",
-    "oligarchs-dilemma",
+    "needs-more-cowbell",
+    "honk-control",
+    "halfsies",
+    "pour-decisions",
     "fly-by-the-seat-of-your-pants",
     "frosty-freefall",
     "penalty-panic",
@@ -42,7 +41,13 @@
     "system-is-a-down",
     "build-the-boardwalk",
     "sweep-the-strait",
-    "deja-loop"
+    "deja-loop",
+    "ring-rash",
+    "save-room-for-pie",
+    "stanchion-impossible",
+    "monster-truck-rampage",
+    "weiners-and-tubs",
+    "oligarchs-dilemma"
   ],
   "scheduleHistory": [
     {
@@ -425,6 +430,53 @@
         "echo-location",
         "moonslayer",
         "up-and-to-the-right"
+      ]
+    },
+    {
+      "scheduleEpoch": "2026-11-25",
+      "schedule": [
+        "ring-rash",
+        "save-room-for-pie",
+        "stanchion-impossible",
+        "monster-truck-rampage",
+        "weiners-and-tubs",
+        "oligarchs-dilemma",
+        "fly-by-the-seat-of-your-pants",
+        "frosty-freefall",
+        "penalty-panic",
+        "blouncerroozal",
+        "prompter-payday",
+        "bend-it-like-maxi",
+        "abominable-speedway",
+        "rack-attack",
+        "smithereens",
+        "yedric-bombs",
+        "maze-muncher-sugar-rush",
+        "fogwatch",
+        "vertigo",
+        "wild-cats",
+        "tendy-slapper",
+        "opposites-attract",
+        "slingshot-sally",
+        "the-jen-10",
+        "troll-toll",
+        "toad-tower",
+        "swingin-safari",
+        "hold-the-door",
+        "tiers-of-joy",
+        "burnin-glory",
+        "insider-dating",
+        "bennys-blue-turf-brawl",
+        "shady-business",
+        "stingy-scribbles",
+        "red-light-green-fight",
+        "echo-location",
+        "moonslayer",
+        "up-and-to-the-right",
+        "system-is-a-down",
+        "build-the-boardwalk",
+        "sweep-the-strait",
+        "deja-loop"
       ]
     }
   ],
@@ -953,6 +1005,56 @@
       "controls": "Drag to stretch a velvet rope (four max), tap a rope to pull it, tap Coupon Carol to stop her.",
       "type": "crowd-control",
       "logo": "a frazzled store manager named Deb with a headset and name tag, arms spread wide holding back a stampede behind a red velvet rope strung between two brass stanchion posts, shopping carts and sale tags flying, sale-sticker red and price-tag yellow on midnight black, doorbuster crest",
+      "model": "claude-fable-5-2"
+    },
+    {
+      "id": "monster-truck-rampage",
+      "name": "Monster Truck Rampage",
+      "file": "games/monster-truck-rampage.html",
+      "description": "You are BANGAHOOM, a red monster truck loose on a soccer field with no brakes. Flatten cars, buses and porta-potties for combos, boost through rival trucks to wreck them, and keep your distance from the TNT.",
+      "controls": "Steer with A/D or arrows, or drag on the field. Space / BOOM to boost. Boost through rival trucks to wreck them.",
+      "type": "arena-smash",
+      "logo": "a snarling cherry-red monster truck with giant treaded tires and yellow flame decals, mid-air over a crushed yellow car, mud flying, fire red and mud brown on grass green, demolition derby crest",
+      "model": "claude-fable-5-2"
+    },
+    {
+      "id": "needs-more-cowbell",
+      "name": "Needs More Cowbell",
+      "file": "games/needs-more-cowbell.html",
+      "description": "You are the cowbell. A hand sweeps a ring once per bar: hit every gold note on the beat while the tempo climbs, the crowd bounces and the producer loses patience.",
+      "controls": "Tap, click or press any key when the hand crosses a gold note. Pink notes on the inner ring are the next bar.",
+      "type": "rhythm",
+      "logo": "a wild-eyed 1970s rocker with a huge mustache and a too-small shirt, gleefully whacking a giant golden cowbell with a drumstick, sound-wave rings bursting out, brass gold and hot pink on deep stage purple, arena rock crest",
+      "model": "claude-fable-5-2"
+    },
+    {
+      "id": "honk-control",
+      "name": "Honk Control",
+      "file": "games/honk-control.html",
+      "description": "Air traffic control for park birds. Drag a flight path from each bird to its landing spot: geese to the pond, gulls to the dropped fries, pigeons to the statue. If two birds touch, it is over.",
+      "controls": "Drag from a bird to the ring that matches its color. Redraw a path any time.",
+      "type": "path-drawing",
+      "logo": "a stern Canada goose wearing an air traffic controller headset and aviator sunglasses, wings spread holding two orange marshalling wands, a control tower behind, taxiway yellow and sky blue on park green, aviation wings crest",
+      "model": "claude-fable-5-2"
+    },
+    {
+      "id": "halfsies",
+      "name": "Halfsies",
+      "file": "games/halfsies.html",
+      "description": "Two kids, one snack, one cut. Slice each oddly shaped pizza, cookie or pancake exactly as asked, because every percent you are off drains household peace.",
+      "controls": "Swipe one straight cut across the snack. Keyboard: arrows aim the knife, Space cuts.",
+      "type": "precision-cut",
+      "logo": "a pizza split perfectly down the middle by a gleaming kitchen knife, a grinning red-haired kid on one side and a scowling pigtailed kid on the other each grabbing a half, tomato red and mint green on gingham, family feud crest",
+      "model": "claude-fable-5-2"
+    },
+    {
+      "id": "pour-decisions",
+      "name": "Pour Decisions",
+      "file": "games/pour-decisions.html",
+      "description": "Tend bar one pour at a time. Hold to pour and let go so the drink settles exactly on the line, through foamy lagers, dribbling syrup and glasses that get weirder. Three bad pours and you are cut off.",
+      "controls": "Hold anywhere (or any key) to pour, release to stop. One pour per glass.",
+      "type": "precision-pour",
+      "logo": "a sweating bartender with a bow tie and rolled sleeves pouring a foamy golden beer into an overflowing pint glass, foam spilling everywhere, amber gold and neon cyan on dark walnut, tavern sign crest",
       "model": "claude-fable-5-2"
     }
   ]

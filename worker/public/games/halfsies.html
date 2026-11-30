@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Halfsies</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@700&display=swap" rel="stylesheet" />
+<style>
+  :root { --primary: #ff7a59; --secondary: #7be0c3; --bg: #1e1626; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: #fff; font-family: system-ui, sans-serif; overflow: hidden; touch-action: none; overscroll-behavior: none; }
+  /* Vertical space the canvas must leave for the HUD (+ touch controls once body.touch is set). Only reserve what is shown. */
+  :root { --reserved: 56px; --side: 24px; }
+  body.touch { --reserved: 140px; }
+  #wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100dvh; gap: 8px; padding: 0 12px env(safe-area-inset-bottom); }
+  #hud { display: flex; gap: 18px; font-size: clamp(12px, 2.4vmin, 20px); opacity: .85; }
+  /* Logical size is W x H (below); CSS scales it to the space left after --reserved (height) and --side (width). */
+  canvas { display: block; width: min(100vw - var(--side), calc((100dvh - var(--reserved)) * (440 / 540))); height: auto; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  /* On-screen controls: hidden until the first touch, so desktop and TV stay clean. */
+  #touch-controls { display: none; gap: 10px; justify-content: center; width: 100%; }
+  body.touch #touch-controls { display: flex; }
+  .btn { height: 56px; min-width: 64px; flex: 1; max-width: 120px; border: 0; border-radius: 10px; font-size: 22px; color: #fff;
+         background: rgba(255,255,255,.12); user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+  .btn.held, .btn:active { background: var(--primary); }
+  .overlay { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; background: rgba(0,0,0,.82); z-index: 20; overflow-y: auto; touch-action: pan-y; }
+  .overlay.show { display: flex; }
+  .overlay h2 { margin: 0 0 10px; font-size: clamp(30px, 8vmin, 72px); color: var(--primary); }
+  .overlay p { max-width: 46ch; line-height: 1.5; font-size: clamp(13px, 1.2vmin + 9px, 22px); }
+  .overlay button { margin-top: 18px; padding: 14px 40px; font-size: clamp(14px, 1.2vmin + 10px, 22px); letter-spacing: 2px; text-transform: uppercase; border: 0; border-radius: 40px; background: var(--primary); color: var(--bg); cursor: pointer; }
+  .overlay button:hover { transform: translateY(-2px) scale(1.04); filter: brightness(1.08); }
+  /* Short landscape (phone sideways ~844x340, TV ~960x500): HUD in a left column, canvas full height,
+     touch controls in a right column. Split them per thumb (move left, action right) if the game has both. */
+  @media (orientation: landscape) and (max-height: 520px) {
+    :root, body.touch { --reserved: 16px; --side: 280px; }
+    #wrap { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+    #hud { flex-direction: column; gap: 4px; justify-self: end; text-align: right; }
+    #touch-controls { flex-direction: column; align-items: center; width: auto; justify-self: start; }
+    .btn { flex: 0 0 auto; width: 76px; height: 64px; }
+    .overlay { padding: 10px 20px; }
+    .overlay h2 { font-size: clamp(24px, 9vmin, 48px); margin-bottom: 4px; }
+    .overlay p { margin: 4px 0; }
+    .overlay button { margin-top: 8px; }
+  }
+
+  /* Tap/drag game: no buttons, just a one-line gesture hint on touch devices. */
+  body.touch { --reserved: 96px; }
+  #touch-controls .hint { font-size: 14px; opacity: .75; text-align: center; padding: 6px 0; }
+  canvas { cursor: pointer; }
+  /* Title screen: dark backdrop with a soft glow in the primary color, themed font. */
+  #start-overlay { background: radial-gradient(70% 55% at 50% 42%, color-mix(in srgb, var(--primary) 26%, transparent), transparent 72%), #0c0a0f; }
+  #start-overlay h2, #start-overlay button, #over-overlay h2 { font-family: 'Fredoka', system-ui, sans-serif; }
+  #start-overlay h2 { font-size: clamp(30px, 9vmin, 68px); line-height: 1; text-shadow: 0 4px 30px rgba(0,0,0,.7); }
+  @media (orientation: landscape) and (max-height: 520px) {
+    :root, body.touch { --reserved: 16px; --side: 280px; }
+    #touch-controls .hint { max-width: 120px; }
+    #start-overlay h2 { font-size: clamp(24px, 10vmin, 44px); }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud"><span id="score">Score: 0</span><span id="best">Best: 0</span></div>
+  <canvas id="game" width="440" height="540"></canvas>
+  <!-- Touch-only: buttons for every keyboard action, or a one-line gesture hint. -->
+  <div id="touch-controls"><span class="hint">Swipe across the snack to cut</span></div>
+</div>
+<div id="start-overlay" class="overlay show">
+  <img src="logos/halfsies.png" alt="Halfsies" onload="this.nextElementSibling.style.display='none'" onerror="this.remove()" style="display:block;width:min(82%,400px);max-height:40vh;margin:0 auto 12px;object-fit:contain;filter:drop-shadow(0 6px 18px rgba(0,0,0,.45));">
+  <h2>Halfsies</h2>
+  <p>Swipe one straight cut across the snack to split it exactly as asked. Every percent you are off costs household peace. Keyboard: arrows aim the knife, Space cuts.</p>
+  <button id="start-btn">Play</button>
+</div>
+<div id="over-overlay" class="overlay">
+  <h2 id="over-title">Game over</h2>
+  <p id="over-msg"></p>
+  <p id="over-score">Score: 0</p>
+  <button id="restart-btn">Play again</button>
+</div>
+<script>
+(() => {
+  // ── Boilerplate: focus, canvas, input, loop, scoring. Game logic goes in the marked section. ──
+  function grabFocus() { try { window.focus(); } catch (e) {} }
+  window.addEventListener('load', grabFocus);
+  window.addEventListener('pointerdown', grabFocus);
+  window.addEventListener('touchstart', () => {
+    document.body.classList.add('touch');
+    // Back-swipe guard: a stray edge swipe would leave the arcade; re-push so it lands back here.
+    try { history.pushState({ game: 1 }, '', location.href); } catch (e) {}
+    window.addEventListener('popstate', () => { try { history.pushState({ game: 1 }, '', location.href); } catch (e) {} });
+  }, { once: true, passive: true });
+
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const W = 440, H = 540;                       // logical resolution: ALL game math uses these
+  let _fitW = 0;
+  function fitCanvas() {                            // crisp at any devicePixelRatio; CSS decides the size
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssW = canvas.getBoundingClientRect().width || W;
+    const pw = Math.max(1, Math.round(cssW * dpr));
+    if (pw === _fitW) return;                       // only touch the backing store when the size really changed
+    _fitW = pw;
+    canvas.width = pw;
+    canvas.height = Math.max(1, Math.round(cssW * (H / W) * dpr));
+    ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  }
+  fitCanvas(); addEventListener('resize', fitCanvas);
+  // Layout can change without a window resize (body.touch reveals the controls): refit then too.
+  // rAF-deferred so resizing the backing store never re-enters the observer ("ResizeObserver loop" errors).
+  if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(fitCanvas)).observe(canvas);
+  // Screen → logical coordinates for pointer/touch input.
+  const toLogical = (clientX, clientY) => { const r = canvas.getBoundingClientRect(); return { x: (clientX - r.left) * (W / r.width), y: (clientY - r.top) * (H / r.height) }; };
+
+  const keys = {}, held = {};                       // keyboard state + on-screen button state
+  addEventListener('keydown', e => { keys[e.key] = true; if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault();
+    if (e.key === 'Enter') { if (startOverlay.classList.contains('show')) startBtn.click(); else if (overOverlay.classList.contains('show')) restartBtn.click(); } });
+  addEventListener('keyup', e => { keys[e.key] = false; });
+  function holdBtn(id, key) {                       // mouse + touch, multi-touch safe
+    const el = document.getElementById(id);
+    const dn = e => { e.preventDefault(); held[key] = true; el.classList.add('held'); };
+    const up = e => { e.preventDefault(); held[key] = false; el.classList.remove('held'); };
+    el.addEventListener('mousedown', dn); el.addEventListener('mouseup', up); el.addEventListener('mouseleave', up);
+    el.addEventListener('touchstart', dn, { passive: false }); el.addEventListener('touchend', up, { passive: false }); el.addEventListener('touchcancel', up, { passive: false });
+  }
+  const left  = () => keys['ArrowLeft'] || keys['a'] || held.left;
+  const right = () => keys['ArrowRight'] || keys['d'] || held.right;
+  const fire  = () => keys[' '] || held.fire;
+
+  // Scoring: the integer on screen IS the leaderboard value. No scaling. Post once per game end.
+  let _hi = 0;
+  function postHi(n) {
+    n = Math.max(0, Math.round(Number(n) || 0));
+    if (n > _hi) _hi = n;
+    try { window.parent.postMessage({ highScore: n }, '*'); } catch (e) {}
+  }
+  // Best = the leaderboard's top score, sent by newtab.party as postMessage({ leaderboardBest }).
+  // Opened on its own, the game keeps this session's best.
+  window.addEventListener('message', (e) => {
+    const b = Math.round(Number(e.data && e.data.leaderboardBest) || 0);
+    if (b > _hi) { _hi = b; const el = document.getElementById('best'); if (el) el.textContent = 'Best: ' + _hi.toLocaleString(); }
+  });
+
+  const startOverlay = document.getElementById('start-overlay'), overOverlay = document.getElementById('over-overlay');
+  const startBtn = document.getElementById('start-btn'), restartBtn = document.getElementById('restart-btn');
+  let running = false;
+  function start() { startOverlay.classList.remove('show'); overOverlay.classList.remove('show'); grabFocus(); reset(); running = true; }
+  function gameOver(title, msg) {
+    running = false;
+    postHi(score);
+    document.getElementById('over-title').textContent = title;
+    document.getElementById('over-msg').textContent = msg;
+    document.getElementById('over-score').textContent = 'Score: ' + score.toLocaleString() + (score >= _hi && score > 0 ? ' · new best!' : '');
+    document.getElementById('best').textContent = 'Best: ' + _hi.toLocaleString();
+    overOverlay.classList.add('show');
+  }
+  startBtn.addEventListener('click', start); restartBtn.addEventListener('click', start);
+
+  // Fixed-step simulation: identical game speed at 60 / 120 / 144 Hz displays.
+  const STEP_MS = 1000 / 60;
+  let _acc = 0, _lastT = 0;
+  function loop(now) {
+    if (!_lastT) _lastT = now;
+    _acc += Math.min(now - _lastT, 250);            // clamp long stalls (hidden tab)
+    _lastT = now;
+    let n = 0;
+    while (_acc >= STEP_MS && n < 4) { if (running) step(now); _acc -= STEP_MS; n++; }
+    if (n === 4) _acc = 0;
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ===== GAME-SPECIFIC SECTION =====
+  let score = 0, poly = [], food = null, specks = [], target = 0.5, round = 0, peace = 30, phase = 'aim', phT = 0, a = null, b = null, dragging = false, res = null, timer = 0, timerMax = 1, kb = null, msg = '';
+  const SX = 220, SY = 268, TAU = Math.PI * 2, PEACE_MAX = 30;
+  const FOODS = [
+    { n: 'pizza', fill: '#f2c14e', rim: '#c9772b', dot: '#d43c2c' }, { n: 'brownie', fill: '#6b3f24', rim: '#3d2212', dot: '#a9774f' },
+    { n: 'cookie', fill: '#d9a45b', rim: '#a6722f', dot: '#4a2c17' }, { n: 'watermelon', fill: '#ff5f7a', rim: '#2e9e4f', dot: '#2a1a1a' },
+    { n: 'pancake', fill: '#e9b765', rim: '#b9772c', dot: '#fff3c4' }, { n: 'quesadilla', fill: '#f4dc9a', rim: '#c79a4a', dot: '#e07b39' }];
+  const $score = document.getElementById('score');
+  const setScore = () => { $score.textContent = 'Score: ' + score.toLocaleString(); };
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  const area = p => { let s = 0; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; s += p[i].x * q.y - q.x * p[i].y; } return Math.abs(s) / 2; };
+  const side = (p, a, b) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  function clip(p, a, b, sgn) {                           // keep the part of p on one side of line a-b
+    const out = [];
+    for (let i = 0; i < p.length; i++) {
+      const c = p[i], d = p[(i + 1) % p.length], sc = side(c, a, b) * sgn, sd = side(d, a, b) * sgn;
+      if (sc >= 0) out.push(c);
+      if ((sc >= 0) !== (sd >= 0)) { const t = sc / (sc - sd); out.push({ x: c.x + (d.x - c.x) * t, y: c.y + (d.y - c.y) * t }); }
+    }
+    return out;
+  }
+  function inside(pt, p) { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i].y > pt.y) !== (p[j].y > pt.y) && pt.x < (p[j].x - p[i].x) * (pt.y - p[i].y) / (p[j].y - p[i].y) + p[i].x) c = !c; return c; }
+  const centroid = p => { let x = 0, y = 0; for (const q of p) { x += q.x; y += q.y; } return { x: x / p.length, y: y / p.length }; };
+
+  function newShape() {
+    round++;
+    const n = Math.min(14, 5 + Math.floor(round / 2)), spiky = Math.min(0.58, 0.18 + round * 0.035), rot = Math.random() * TAU;
+    poly = [];
+    for (let i = 0; i < n; i++) { const ang = rot + (i + (Math.random() - 0.5) * 0.5) / n * TAU, r = 128 * (1 - spiky * Math.random()); poly.push({ x: SX + Math.cos(ang) * r * 1.08, y: SY + Math.sin(ang) * r }); }
+    food = pick(FOODS); specks = [];
+    for (let i = 0; i < 90 && specks.length < 12; i++) { const p = { x: SX + (Math.random() - 0.5) * 250, y: SY + (Math.random() - 0.5) * 250 }; if (inside(p, poly)) specks.push(p); }
+    target = round >= 6 && Math.random() < 0.4 ? pick([1 / 3, 0.25]) : 0.5;
+    timerMax = Math.max(270, 660 - round * 22); timer = timerMax;
+    phase = 'aim'; phT = 0; a = b = null; dragging = false; res = null; kb = null;
+    msg = target === 0.5 ? 'One cut. Exactly half each.' : target === 0.25 ? 'Dana only wants a quarter. Exactly a quarter.' : 'Mo is older. Mo gets two thirds.';
+  }
+  function reset() { score = 0; round = 0; peace = PEACE_MAX; setScore(); newShape(); }
+
+  function cut() {
+    if (phase !== 'aim' || !a || !b || Math.hypot(b.x - a.x, b.y - a.y) < 24) { if (!kb) a = b = null; return; }
+    const L = clip(poly, a, b, 1), Rr = clip(poly, a, b, -1), aL = L.length > 2 ? area(L) : 0, aR = Rr.length > 2 ? area(Rr) : 0, tot = aL + aR;
+    if (Math.min(aL, aR) / tot < 0.004) { msg = 'You missed the ' + food.n + ' entirely. Impressive, honestly.'; a = b = null; kb = null; return; }
+    const small = Math.min(aL, aR) / tot, err = Math.abs(small - target) * 100, perfect = err < 0.5;
+    const pts = Math.max(0, Math.round(100 - err * 8)) + (perfect ? 50 : 0);
+    score += pts; setScore();
+    peace = Math.min(PEACE_MAX, peace - err + (perfect ? 4 : 0));
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    res = { L, Rr, pL: aL / tot * 100, pts, perfect, nx: -(b.y - a.y) / len, ny: (b.x - a.x) / len };
+    msg = perfect ? 'PERFECT. A hush falls over the kitchen.' : err < 2 ? 'Off by ' + err.toFixed(1) + '%. Grumbling, but no tears.'
+      : err < 6 ? 'Off by ' + err.toFixed(1) + '%. "THAT ONE IS BIGGER."' : 'Off by ' + err.toFixed(1) + '%. Someone is calling a lawyer.';
+    phase = 'result'; phT = 0;
+  }
+  function step() {
+    if (phase === 'aim') {
+      const dth = (keys['ArrowLeft'] ? -1 : 0) + (keys['ArrowRight'] ? 1 : 0), dd = (keys['ArrowUp'] ? -1 : 0) + (keys['ArrowDown'] ? 1 : 0);
+      if ((dth || dd) && !dragging) { if (!kb) kb = { th: 0, d: 0 }; kb.th += dth * 0.025; kb.d = Math.max(-130, Math.min(130, kb.d + dd * 1.4)); }
+      if (kb) { const cx = SX - Math.sin(kb.th) * kb.d, cy = SY + Math.cos(kb.th) * kb.d; a = { x: cx - Math.cos(kb.th) * 200, y: cy - Math.sin(kb.th) * 200 }; b = { x: cx + Math.cos(kb.th) * 200, y: cy + Math.sin(kb.th) * 200 }; }
+      if (--timer <= 0) { peace -= 10; res = null; a = b = null; msg = 'Too slow. They split it themselves. With fists.'; phase = 'result'; phT = 0; }
+    } else {
+      phT++;
+      if (phT > 125) { if (peace <= 0) gameOver('Total meltdown', 'Household peace has collapsed after ' + round + ' snack' + (round === 1 ? '' : 's') + '. Everyone is grounded, including you.'); else newShape(); }
+    }
+  }
+  addEventListener('keydown', e => { if (!running || e.repeat) return; if (e.key === ' ') { if (phase === 'aim') cut(); else if (phT > 30) phT = 999; } });
+  canvas.addEventListener('pointerdown', e => {
+    if (!running) return;
+    if (phase === 'result') { if (phT > 30) phT = 999; return; }
+    kb = null; a = toLogical(e.clientX, e.clientY); b = { x: a.x, y: a.y }; dragging = true;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  canvas.addEventListener('pointermove', e => { if (dragging && phase === 'aim') b = toLogical(e.clientX, e.clientY); });
+  canvas.addEventListener('pointerup', () => { if (dragging) { dragging = false; cut(); } });
+  canvas.addEventListener('pointercancel', () => { dragging = false; a = b = null; });
+
+  // ── Art ──
+  const bgC = document.createElement('canvas'); bgC.width = W * 2; bgC.height = H * 2;
+  (function paintTable() {
+    const g = bgC.getContext('2d'); g.scale(2, 2);
+    g.fillStyle = '#f6efe2'; g.fillRect(0, 0, W, H);                                   // gingham
+    g.fillStyle = 'rgba(206,52,66,.55)'; for (let x = 0; x < W; x += 40) g.fillRect(x, 0, 20, H); for (let y = 6; y < H; y += 40) g.fillRect(0, y, W, 20);
+    g.strokeStyle = 'rgba(120,20,30,.10)'; g.lineWidth = 1; for (let y = 0; y < H; y += 3) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    const v = g.createRadialGradient(SX, SY, 150, SX, SY, 380); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(60,10,20,.5)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
+    // plate
+    g.fillStyle = 'rgba(40,10,20,.3)'; g.beginPath(); g.ellipse(SX + 5, SY + 10, 172, 170, 0, 0, TAU); g.fill();
+    const rim = g.createRadialGradient(SX - 40, SY - 50, 60, SX, SY, 172); rim.addColorStop(0, '#ffffff'); rim.addColorStop(0.8, '#f1ede4'); rim.addColorStop(1, '#cfc8ba');
+    g.fillStyle = rim; g.beginPath(); g.arc(SX, SY, 170, 0, TAU); g.fill();
+    const well = g.createRadialGradient(SX, SY, 110, SX, SY, 146); well.addColorStop(0, '#fbf9f4'); well.addColorStop(0.9, '#ece7dc'); well.addColorStop(1, '#d9d2c4');
+    g.fillStyle = well; g.beginPath(); g.arc(SX, SY, 146, 0, TAU); g.fill();
+    g.strokeStyle = '#7fb6d6'; g.lineWidth = 2.5; g.beginPath(); g.arc(SX, SY, 160, 0, TAU); g.stroke();
+    g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 3; g.beginPath(); g.arc(SX, SY, 166, 3.5, 4.5); g.stroke();
+  })();
+  const tracePoly = p => { ctx.beginPath(); p.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath(); };
+  const rim = (w, col) => { ctx.lineWidth = w * 2; ctx.strokeStyle = col; tracePoly(poly); ctx.stroke(); };     // clipped, so only the inner half shows
+  function paintFood() {                                  // paints the whole snack; callers clip it to a piece
+    const n = food.n; ctx.lineJoin = 'round';
+    tracePoly(poly);
+    if (n === 'pizza') {
+      ctx.fillStyle = '#f7cf55'; ctx.fill();
+      ctx.fillStyle = 'rgba(255,240,170,.7)'; specks.forEach((s, i) => { ctx.beginPath(); ctx.ellipse(s.x + 14, s.y - 9, 13, 8, i, 0, TAU); ctx.fill(); });
+      specks.forEach((s, i) => { if (i % 3 === 2) { ctx.fillStyle = '#3f8f3a'; ctx.beginPath(); ctx.ellipse(s.x, s.y, 7, 3.5, i * 1.3, 0, TAU); ctx.fill(); return; }
+        ctx.fillStyle = '#a82a1f'; ctx.beginPath(); ctx.arc(s.x, s.y, 11, 0, TAU); ctx.fill(); ctx.fillStyle = '#cf4533'; ctx.beginPath(); ctx.arc(s.x - 1, s.y - 1, 9, 0, TAU); ctx.fill();
+        ctx.fillStyle = 'rgba(120,20,15,.6)'; for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(s.x + Math.cos(k * 2.1 + i) * 4.5, s.y + Math.sin(k * 2.1 + i) * 4.5, 1.5, 0, TAU); ctx.fill(); } });
+      rim(22, '#c8452f'); rim(15, '#e2a85c'); rim(5, '#b77a35');
+    } else if (n === 'cookie') {
+      ctx.fillStyle = '#dba75f'; ctx.fill(); rim(12, '#c98f47'); rim(4, '#a8722f');
+      ctx.fillStyle = 'rgba(255,235,190,.35)'; specks.forEach((s, i) => { ctx.beginPath(); ctx.arc(s.x - 16, s.y + 12, 3 + i % 3, 0, TAU); ctx.fill(); });
+      specks.forEach((s, i) => { ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(i * 1.1); ctx.fillStyle = '#3a2012'; ctx.beginPath(); ctx.roundRect(-7, -6, 14, 12, 4); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(-4, -4, 5, 3); ctx.restore(); });
+    } else if (n === 'watermelon') {
+      ctx.fillStyle = '#ff5873'; ctx.fill();
+      ctx.fillStyle = 'rgba(255,170,180,.5)'; specks.forEach((s, i) => { ctx.beginPath(); ctx.ellipse(s.x + 10, s.y + 10, 16, 5, i, 0, TAU); ctx.fill(); });
+      rim(20, '#f8f3d6'); rim(13, '#49b35a'); rim(6, '#1f7a3a');
+      specks.forEach((s, i) => { ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(Math.atan2(s.y - SY, s.x - SX) + 1.57); ctx.fillStyle = '#231414'; ctx.beginPath(); ctx.moveTo(0, -6); ctx.quadraticCurveTo(5, 2, 0, 6); ctx.quadraticCurveTo(-5, 2, 0, -6); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(-1, -2, 1.5, 3); ctx.restore(); });
+    } else if (n === 'brownie') {
+      ctx.fillStyle = '#5a3019'; ctx.fill(); rim(9, '#3a1e0e');
+      ctx.strokeStyle = 'rgba(190,130,80,.45)'; ctx.lineWidth = 1.5; specks.forEach((s, i) => { ctx.beginPath(); ctx.moveTo(s.x - 14, s.y + 4); ctx.lineTo(s.x - 3, s.y - 5 + i % 4); ctx.lineTo(s.x + 6, s.y + 3); ctx.lineTo(s.x + 15, s.y - 4); ctx.stroke(); });
+      specks.forEach((s, i) => { if (i % 2) return; ctx.fillStyle = '#c69a66'; ctx.beginPath(); ctx.ellipse(s.x + 9, s.y + 12, 6, 4, i, 0, TAU); ctx.fill(); });
+      ctx.fillStyle = 'rgba(255,255,255,.8)'; specks.forEach((s, i) => { for (let k = 0; k < 4; k++) ctx.fillRect(s.x + Math.cos(k * 1.7 + i) * 18, s.y + Math.sin(k * 2.3 + i) * 18, 1.6, 1.6); });
+    } else if (n === 'pancake') {
+      ctx.fillStyle = '#eebb68'; ctx.fill(); rim(16, '#d79a45'); rim(6, '#b97a2c');
+      ctx.fillStyle = 'rgba(152,74,14,.85)'; specks.slice(0, 5).forEach((s, i) => { ctx.beginPath(); ctx.arc(SX + (s.x - SX) * 0.45, SY + (s.y - SY) * 0.45, 26 - i * 2, 0, TAU); ctx.fill(); });
+      ctx.fillStyle = 'rgba(255,200,120,.35)'; ctx.beginPath(); ctx.ellipse(SX - 14, SY - 16, 22, 7, -0.5, 0, TAU); ctx.fill();
+      ctx.save(); ctx.translate(SX, SY); ctx.rotate(0.3); ctx.fillStyle = '#e8c948'; ctx.beginPath(); ctx.roundRect(-13, -11, 30, 26, 4); ctx.fill(); ctx.fillStyle = '#fff3a8'; ctx.beginPath(); ctx.roundRect(-15, -14, 30, 26, 4); ctx.fill(); ctx.restore();
+    } else {                                              // toast with jam
+      ctx.fillStyle = '#ecc98f'; ctx.fill(); rim(14, '#b97a35'); rim(5, '#8c5622');
+      ctx.fillStyle = '#b3203a'; specks.forEach(s => { ctx.beginPath(); ctx.arc(SX + (s.x - SX) * 0.62, SY + (s.y - SY) * 0.62, 21, 0, TAU); ctx.fill(); });
+      ctx.fillStyle = '#d8405a'; specks.forEach(s => { ctx.beginPath(); ctx.arc(SX + (s.x - SX) * 0.6 - 3, SY + (s.y - SY) * 0.6 - 3, 13, 0, TAU); ctx.fill(); });
+      ctx.fillStyle = 'rgba(255,255,255,.45)'; specks.forEach((s, i) => { if (i % 3 === 0) { ctx.beginPath(); ctx.ellipse(SX + (s.x - SX) * 0.6 - 7, SY + (s.y - SY) * 0.6 - 8, 5, 2, -0.6, 0, TAU); ctx.fill(); } });
+    }
+  }
+  function drawPiece(p, ox, oy) {
+    if (p.length < 3) return;
+    ctx.save(); ctx.translate(ox, oy);
+    ctx.save(); ctx.translate(4, 7); tracePoly(p); ctx.fillStyle = 'rgba(60,40,30,.28)'; ctx.fill(); ctx.restore();
+    ctx.save(); tracePoly(p); ctx.clip(); paintFood(); ctx.restore();
+    tracePoly(p); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(40,20,10,.45)'; ctx.stroke();
+    ctx.restore();
+  }
+  // Mo (left) and Dana (right): mood 0 watching, 1 delighted, 2 furious, 3 smug
+  function kid(x, y, who, mood) {
+    ctx.save(); ctx.translate(x, y + (mood === 2 ? Math.sin(phT * 0.9) * 1.5 : 0));
+    ctx.fillStyle = who ? '#6b3fa0' : '#d9641f';
+    if (who) { ctx.beginPath(); ctx.arc(-21, -4, 8, 0, TAU); ctx.arc(21, -4, 8, 0, TAU); ctx.fill(); }
+    ctx.beginPath(); ctx.arc(0, -4, 20, Math.PI, 0); ctx.fill();
+    ctx.fillStyle = mood === 2 ? '#f49a84' : '#f8d2b0'; ctx.beginPath(); ctx.arc(0, 0, 18, 0, TAU); ctx.fill();
+    ctx.fillStyle = who ? '#6b3fa0' : '#d9641f'; ctx.beginPath(); ctx.moveTo(-18, -4); ctx.quadraticCurveTo(-6, -22, 18, -5); ctx.quadraticCurveTo(4, -12, -18, -4); ctx.fill();
+    ctx.fillStyle = '#2a1a1a'; ctx.strokeStyle = '#2a1a1a'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    if (mood === 1) { for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * 7, 0, 3.5, Math.PI, 0); ctx.stroke(); } ctx.beginPath(); ctx.arc(0, 5, 7, 0.15, Math.PI - 0.15); ctx.closePath(); ctx.fill(); }
+    else if (mood === 2) { for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * 7, 1, 2.4, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.moveTo(s * 11, -7); ctx.lineTo(s * 3, -3); ctx.stroke(); }
+      ctx.beginPath(); ctx.ellipse(0, 10, 6, 5, 0, 0, TAU); ctx.fill(); ctx.fillStyle = '#7fd3ff'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * 12, 7 + (phT % 14) * 0.5, 2.2, 0, TAU); ctx.fill(); } }
+    else if (mood === 3) { for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 7 - 3.5, 0); ctx.lineTo(s * 7 + 3.5, 0); ctx.stroke(); } ctx.beginPath(); ctx.moveTo(-5, 8); ctx.quadraticCurveTo(3, 12, 8, 5); ctx.stroke(); }
+    else { for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * 7, 0, 2.6, 0, TAU); ctx.fill(); } ctx.beginPath(); ctx.moveTo(-4, 9); ctx.lineTo(4, 9); ctx.stroke(); }
+    ctx.restore();
+  }
+  function knife(a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy); if (l < 4) return;
+    ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(Math.atan2(dy, dx));
+    ctx.setLineDash([7, 7]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(30,20,30,.55)'; ctx.beginPath(); ctx.moveTo(-900, 0); ctx.lineTo(900, 0); ctx.stroke(); ctx.setLineDash([]);
+    const bl = Math.min(l, 190), g = ctx.createLinearGradient(0, -7, 0, 5); g.addColorStop(0, '#9aa3ad'); g.addColorStop(0.5, '#f4f7fa'); g.addColorStop(1, '#c2c9d1');
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.moveTo(-bl + 3, 6); ctx.lineTo(3, -2); ctx.lineTo(3, 10); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-bl, 0); ctx.quadraticCurveTo(-bl * 0.5, -9, 0, -8); ctx.lineTo(0, 4); ctx.closePath(); ctx.fill(); ctx.strokeStyle = 'rgba(70,80,95,.7)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#5a3319'; ctx.beginPath(); ctx.roundRect(0, -9, 46, 14, 5); ctx.fill(); ctx.fillStyle = '#d8c08a'; ctx.beginPath(); ctx.arc(12, -2, 2, 0, TAU); ctx.arc(32, -2, 2, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  function draw() {
+    ctx.drawImage(bgC, 0, 0, W, H);
+    if (phase === 'result' && res) {
+      const k = Math.min(1, phT / 14) * 10;
+      drawPiece(res.L, res.nx * k, res.ny * k); drawPiece(res.Rr, -res.nx * k, -res.ny * k);
+      const tag = (c, txt, sx) => { const x = c.x + res.nx * 18 * sx, y = c.y + res.ny * 18 * sx; ctx.font = '900 19px system-ui, sans-serif'; const w = ctx.measureText(txt).width + 18;
+        ctx.fillStyle = 'rgba(25,16,30,.88)'; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 14, w, 28, 14); ctx.fill(); ctx.fillStyle = res.perfect ? '#ffe27a' : '#fff'; ctx.textAlign = 'center'; ctx.fillText(txt, x, y + 7); };
+      tag(centroid(res.L), res.pL.toFixed(1) + '%', 1); tag(centroid(res.Rr), (100 - res.pL).toFixed(1) + '%', -1);
+    } else if (poly.length) drawPiece(poly, 0, 0);
+    if (phase === 'aim' && a && b) knife(a, b);
+    // header: the ask, the judges, the shot clock
+    const hd = ctx.createLinearGradient(0, 0, 0, 70); hd.addColorStop(0, '#2a1c34'); hd.addColorStop(1, '#1b1224'); ctx.fillStyle = hd; ctx.fillRect(0, 0, W, 70);
+    ctx.fillStyle = '#ff7a59'; ctx.fillRect(0, 70, W, 3);
+    let mL = 0, mR = 0;
+    if (phase === 'result') { if (!res) mL = mR = 2; else if (res.perfect || Math.abs(Math.min(res.pL, 100 - res.pL) - target * 100) < 2) mL = mR = 1; else { const leftShort = res.pL < 50; mL = leftShort ? 2 : 3; mR = leftShort ? 3 : 2; } }
+    kid(36, 38, 0, mL); kid(W - 36, 38, 1, mR);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#ff7a59'; ctx.font = '900 25px system-ui, sans-serif';
+    ctx.fillText(target === 0.5 ? 'CUT IT 50 / 50' : target === 0.25 ? 'CUT IT 25 / 75' : 'CUT IT 33 / 67', SX, 32);
+    ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.beginPath(); ctx.roundRect(84, 46, W - 168, 9, 5); ctx.fill();
+    if (phase === 'aim') { const f = Math.max(0.02, timer / timerMax); ctx.fillStyle = f < 0.3 ? '#ff4d4d' : '#7be0c3'; ctx.beginPath(); ctx.roundRect(84, 46, (W - 168) * f, 9, 5); ctx.fill(); }
+    // footer: commentary + household peace
+    ctx.fillStyle = '#1b1224'; ctx.fillRect(0, H - 76, W, 76); ctx.fillStyle = '#ff7a59'; ctx.fillRect(0, H - 79, W, 3);
+    ctx.fillStyle = '#fff'; ctx.font = '600 14px system-ui, sans-serif'; ctx.fillText(msg, SX, H - 50);
+    if (phase === 'result' && res) { ctx.fillStyle = res.perfect ? '#ffe27a' : '#7be0c3'; ctx.font = '900 15px system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillText('+' + res.pts, W - 14, H - 14); }
+    ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(255,255,255,.65)'; ctx.font = '800 11px system-ui, sans-serif'; ctx.fillText('HOUSEHOLD PEACE', 18, H - 23);
+    ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.beginPath(); ctx.roundRect(138, H - 33, W - 200, 11, 6); ctx.fill();
+    const pf = Math.max(0, peace / PEACE_MAX); if (pf > 0) { ctx.fillStyle = pf < 0.3 ? '#ff4d4d' : pf < 0.6 ? '#ffc04d' : '#7be0c3'; ctx.beginPath(); ctx.roundRect(138, H - 33, Math.max(8, (W - 200) * pf), 11, 6); ctx.fill(); }
+  }
+  // =========================================================================
+
+  reset();
+  requestAnimationFrame(loop);                      // started exactly once per page load
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Needs More Cowbell</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Bungee&display=swap" rel="stylesheet" />
+<style>
+  :root { --primary: #ffb300; --secondary: #ff3d7f; --bg: #1a1024; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: #fff; font-family: system-ui, sans-serif; overflow: hidden; touch-action: none; overscroll-behavior: none; }
+  /* Vertical space the canvas must leave for the HUD (+ touch controls once body.touch is set). Only reserve what is shown. */
+  :root { --reserved: 56px; --side: 24px; }
+  body.touch { --reserved: 140px; }
+  #wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100dvh; gap: 8px; padding: 0 12px env(safe-area-inset-bottom); }
+  #hud { display: flex; gap: 18px; font-size: clamp(12px, 2.4vmin, 20px); opacity: .85; }
+  /* Logical size is W x H (below); CSS scales it to the space left after --reserved (height) and --side (width). */
+  canvas { display: block; width: min(100vw - var(--side), calc((100dvh - var(--reserved)) * (440 / 470))); height: auto; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  /* On-screen controls: hidden until the first touch, so desktop and TV stay clean. */
+  #touch-controls { display: none; gap: 10px; justify-content: center; width: 100%; }
+  body.touch #touch-controls { display: flex; }
+  .btn { height: 56px; min-width: 64px; flex: 1; max-width: 120px; border: 0; border-radius: 10px; font-size: 22px; color: #fff;
+         background: rgba(255,255,255,.12); user-select: none; -webkit-touch-callout: none; cursor: pointer; }
+  .btn.held, .btn:active { background: var(--primary); }
+  .overlay { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; background: rgba(0,0,0,.82); z-index: 20; overflow-y: auto; touch-action: pan-y; }
+  .overlay.show { display: flex; }
+  .overlay h2 { margin: 0 0 10px; font-size: clamp(30px, 8vmin, 72px); color: var(--primary); }
+  .overlay p { max-width: 46ch; line-height: 1.5; font-size: clamp(13px, 1.2vmin + 9px, 22px); }
+  .overlay button { margin-top: 18px; padding: 14px 40px; font-size: clamp(14px, 1.2vmin + 10px, 22px); letter-spacing: 2px; text-transform: uppercase; border: 0; border-radius: 40px; background: var(--primary); color: var(--bg); cursor: pointer; }
+  .overlay button:hover { transform: translateY(-2px) scale(1.04); filter: brightness(1.08); }
+  /* Short landscape (phone sideways ~844x340, TV ~960x500): HUD in a left column, canvas full height,
+     touch controls in a right column. Split them per thumb (move left, action right) if the game has both. */
+  @media (orientation: landscape) and (max-height: 520px) {
+    :root, body.touch { --reserved: 16px; --side: 280px; }
+    #wrap { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); }
+    #hud { flex-direction: column; gap: 4px; justify-self: end; text-align: right; }
+    #touch-controls { flex-direction: column; align-items: center; width: auto; justify-self: start; }
+    .btn { flex: 0 0 auto; width: 76px; height: 64px; }
+    .overlay { padding: 10px 20px; }
+    .overlay h2 { font-size: clamp(24px, 9vmin, 48px); margin-bottom: 4px; }
+    .overlay p { margin: 4px 0; }
+    .overlay button { margin-top: 8px; }
+  }
+
+  /* Tap/drag game: no buttons, just a one-line gesture hint on touch devices. */
+  body.touch { --reserved: 96px; }
+  #touch-controls .hint { font-size: 14px; opacity: .75; text-align: center; padding: 6px 0; }
+  canvas { cursor: pointer; }
+  /* Title screen: dark backdrop with a soft glow in the primary color, themed font. */
+  #start-overlay { background: radial-gradient(70% 55% at 50% 42%, color-mix(in srgb, var(--primary) 26%, transparent), transparent 72%), #0c0a0f; }
+  #start-overlay h2, #start-overlay button, #over-overlay h2 { font-family: 'Bungee', Impact, sans-serif; }
+  #start-overlay h2 { font-size: clamp(30px, 9vmin, 68px); line-height: 1; text-shadow: 0 4px 30px rgba(0,0,0,.7); }
+  @media (orientation: landscape) and (max-height: 520px) {
+    :root, body.touch { --reserved: 16px; --side: 280px; }
+    #touch-controls .hint { max-width: 120px; }
+    #start-overlay h2 { font-size: clamp(24px, 10vmin, 44px); }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud"><span id="score">Score: 0</span><span id="best">Best: 0</span></div>
+  <canvas id="game" width="440" height="470"></canvas>
+  <!-- Touch-only: buttons for every keyboard action, or a one-line gesture hint. -->
+  <div id="touch-controls"><span class="hint">Tap anywhere on the beat</span></div>
+</div>
+<div id="start-overlay" class="overlay show">
+  <img src="logos/needs-more-cowbell.png" alt="Needs More Cowbell" onload="this.nextElementSibling.style.display='none'" onerror="this.remove()" style="display:block;width:min(82%,400px);max-height:40vh;margin:0 auto 12px;object-fit:contain;filter:drop-shadow(0 6px 18px rgba(0,0,0,.45));">
+  <h2>Needs More Cowbell</h2>
+  <p>You are the cowbell. Tap, click or press any key each time the hand sweeps over a gold note. The pink notes on the inner ring are next bar. Miss five and the producer walks.</p>
+  <button id="start-btn">Play</button>
+</div>
+<div id="over-overlay" class="overlay">
+  <h2 id="over-title">Game over</h2>
+  <p id="over-msg"></p>
+  <p id="over-score">Score: 0</p>
+  <button id="restart-btn">Play again</button>
+</div>
+<script>
+(() => {
+  // ── Boilerplate: focus, canvas, input, loop, scoring. Game logic goes in the marked section. ──
+  function grabFocus() { try { window.focus(); } catch (e) {} }
+  window.addEventListener('load', grabFocus);
+  window.addEventListener('pointerdown', grabFocus);
+  window.addEventListener('touchstart', () => {
+    document.body.classList.add('touch');
+    // Back-swipe guard: a stray edge swipe would leave the arcade; re-push so it lands back here.
+    try { history.pushState({ game: 1 }, '', location.href); } catch (e) {}
+    window.addEventListener('popstate', () => { try { history.pushState({ game: 1 }, '', location.href); } catch (e) {} });
+  }, { once: true, passive: true });
+
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const W = 440, H = 470;                       // logical resolution: ALL game math uses these
+  let _fitW = 0;
+  function fitCanvas() {                            // crisp at any devicePixelRatio; CSS decides the size
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssW = canvas.getBoundingClientRect().width || W;
+    const pw = Math.max(1, Math.round(cssW * dpr));
+    if (pw === _fitW) return;                       // only touch the backing store when the size really changed
+    _fitW = pw;
+    canvas.width = pw;
+    canvas.height = Math.max(1, Math.round(cssW * (H / W) * dpr));
+    ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  }
+  fitCanvas(); addEventListener('resize', fitCanvas);
+  // Layout can change without a window resize (body.touch reveals the controls): refit then too.
+  // rAF-deferred so resizing the backing store never re-enters the observer ("ResizeObserver loop" errors).
+  if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(fitCanvas)).observe(canvas);
+  // Screen → logical coordinates for pointer/touch input.
+  const toLogical = (clientX, clientY) => { const r = canvas.getBoundingClientRect(); return { x: (clientX - r.left) * (W / r.width), y: (clientY - r.top) * (H / r.height) }; };
+
+  const keys = {}, held = {};                       // keyboard state + on-screen button state
+  addEventListener('keydown', e => { keys[e.key] = true; if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault();
+    if (e.key === 'Enter') { if (startOverlay.classList.contains('show')) startBtn.click(); else if (overOverlay.classList.contains('show')) restartBtn.click(); } });
+  addEventListener('keyup', e => { keys[e.key] = false; });
+  function holdBtn(id, key) {                       // mouse + touch, multi-touch safe
+    const el = document.getElementById(id);
+    const dn = e => { e.preventDefault(); held[key] = true; el.classList.add('held'); };
+    const up = e => { e.preventDefault(); held[key] = false; el.classList.remove('held'); };
+    el.addEventListener('mousedown', dn); el.addEventListener('mouseup', up); el.addEventListener('mouseleave', up);
+    el.addEventListener('touchstart', dn, { passive: false }); el.addEventListener('touchend', up, { passive: false }); el.addEventListener('touchcancel', up, { passive: false });
+  }
+  const left  = () => keys['ArrowLeft'] || keys['a'] || held.left;
+  const right = () => keys['ArrowRight'] || keys['d'] || held.right;
+  const fire  = () => keys[' '] || held.fire;
+
+  // Scoring: the integer on screen IS the leaderboard value. No scaling. Post once per game end.
+  let _hi = 0;
+  function postHi(n) {
+    n = Math.max(0, Math.round(Number(n) || 0));
+    if (n > _hi) _hi = n;
+    try { window.parent.postMessage({ highScore: n }, '*'); } catch (e) {}
+  }
+  // Best = the leaderboard's top score, sent by newtab.party as postMessage({ leaderboardBest }).
+  // Opened on its own, the game keeps this session's best.
+  window.addEventListener('message', (e) => {
+    const b = Math.round(Number(e.data && e.data.leaderboardBest) || 0);
+    if (b > _hi) { _hi = b; const el = document.getElementById('best'); if (el) el.textContent = 'Best: ' + _hi.toLocaleString(); }
+  });
+
+  const startOverlay = document.getElementById('start-overlay'), overOverlay = document.getElementById('over-overlay');
+  const startBtn = document.getElementById('start-btn'), restartBtn = document.getElementById('restart-btn');
+  let running = false;
+  function start() { startOverlay.classList.remove('show'); overOverlay.classList.remove('show'); grabFocus(); reset(); running = true; }
+  function gameOver(title, msg) {
+    running = false;
+    postHi(score);
+    document.getElementById('over-title').textContent = title;
+    document.getElementById('over-msg').textContent = msg;
+    document.getElementById('over-score').textContent = 'Score: ' + score.toLocaleString() + (score >= _hi && score > 0 ? ' · new best!' : '');
+    document.getElementById('best').textContent = 'Best: ' + _hi.toLocaleString();
+    overOverlay.classList.add('show');
+  }
+  startBtn.addEventListener('click', start); restartBtn.addEventListener('click', start);
+
+  // Fixed-step simulation: identical game speed at 60 / 120 / 144 Hz displays.
+  const STEP_MS = 1000 / 60;
+  let _acc = 0, _lastT = 0;
+  function loop(now) {
+    if (!_lastT) _lastT = now;
+    _acc += Math.min(now - _lastT, 250);            // clamp long stalls (hidden tab)
+    _lastT = now;
+    let n = 0;
+    while (_acc >= STEP_MS && n < 4) { if (running) step(now); _acc -= STEP_MS; n++; }
+    if (n === 4) _acc = 0;
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ===== GAME-SPECIFIC SECTION =====
+  let score = 0, pos = 0, bar = 0, notes = [], lives = 5, combo = 0, judge = '', judgeT = 0, pulse = 0, lastEighth = -1, bpm = 88, parts = [], shake = 0;
+  const CX = 220, CY = 236, R = 150, RI = 98, MAXL = 5, TAU = Math.PI * 2;
+  const $score = document.getElementById('score');
+  const setScore = () => { $score.textContent = 'Score: ' + score.toLocaleString(); };
+  const QUIPS = ['The producer has left the studio. He took the cowbell.', 'You were asked to explore the studio space. Not like that.', 'The band is going with a tambourine guy instead.', 'Somewhere, a metronome is weeping.'];
+
+  // Tiny synth: kick + bass keep time, your taps are the cowbell.
+  let AC = null;
+  function audio() { try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (e) {} }
+  function blip(type, f, dur, vol, f2) {
+    if (!AC || AC.state !== 'running') return;
+    try { const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.setValueAtTime(f, t);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur + 0.02); } catch (e) {}
+  }
+  const cowbell = () => { blip('square', 540, 0.22, 0.12); blip('square', 800, 0.22, 0.09); };
+  const BASS = [110, 110, 130.8, 110, 146.8, 110, 164.8, 146.8];
+
+  function genBar(b) {
+    if (b < 1) return;                                   // bar 0 is the count-in
+    const lvl = Math.min(1, b / 24), slots = [];
+    if (b <= 2) slots.push(0, 2, 4, 6);                  // two easy bars to find the beat
+    else for (let s = 0; s < 8; s++) if (Math.random() < (s % 2 ? 0.06 + 0.5 * lvl : 0.78)) slots.push(s);
+    if (slots.length < 2) { slots.length = 0; slots.push(0, 4); }
+    for (const s of slots) notes.push({ t: b * 4 + s / 2, bar: b, slot: s, st: 0 });   // st: 0 pending, 1 hit, 2 missed
+  }
+  const noteXY = (n, r) => { const a = n.slot / 8 * TAU - Math.PI / 2; return { x: CX + Math.cos(a) * r, y: CY + Math.sin(a) * r }; };
+  function burst(x, y, c, k) { for (let i = 0; i < k; i++) { const a = Math.random() * TAU, v = 1 + Math.random() * 3; parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 26, c }); } }
+
+  function reset() {
+    score = 0; pos = 0; bar = 0; notes = []; lives = MAXL; combo = 0; judge = ''; judgeT = 0; pulse = 0; lastEighth = -1; bpm = 88; parts = []; shake = 0;
+    genBar(1); setScore(); audio();
+  }
+  function miss() {
+    combo = 0; lives--; judge = 'MISS'; judgeT = 36; shake = 9;
+    blip('sawtooth', 120, 0.22, 0.07, 55);
+    if (lives <= 0 && running) gameOver('Not enough cowbell', QUIPS[Math.floor(Math.random() * QUIPS.length)]);
+  }
+  function tap() {
+    if (!running) return;
+    audio(); cowbell(); pulse = 1;
+    if (pos < 3.4) return;                               // noodling during the count-in is free
+    const spb = 3600 / bpm; let best = null, bd = 1e9;
+    for (const n of notes) if (!n.st) { const d = Math.abs(n.t - pos) * spb; if (d < bd) { bd = d; best = n; } }
+    if (best && bd <= 9) {
+      best.st = 1; combo++;
+      const perfect = bd <= 4, mult = Math.min(8, 1 + Math.floor(combo / 10));
+      score += (perfect ? 100 : 50) * mult; judge = perfect ? 'PERFECT' : 'GOOD'; judgeT = 30;
+      if (combo % 20 === 0 && lives < MAXL) lives++;
+      const p = noteXY(best, R); burst(p.x, p.y, perfect ? '#ffe27a' : '#ff8fb5', perfect ? 14 : 7);
+      setScore();
+    } else miss();
+  }
+  addEventListener('keydown', e => { if (!e.repeat && e.key !== 'Enter' && e.key !== 'Tab' && !e.metaKey && !e.ctrlKey) tap(); });
+  addEventListener('pointerdown', e => { if (e.target && e.target.closest && e.target.closest('button')) return; tap(); });
+
+  function step() {
+    bpm = Math.min(190, 88 + 4 * Math.floor(bar / 2));
+    pos += bpm / 3600;
+    const e = Math.floor(pos * 2);
+    if (e !== lastEighth) { lastEighth = e;
+      if (e % 2 === 0) { blip('sine', 130, 0.13, 0.28, 45); blip('triangle', BASS[(e / 2) % 8], 0.2, 0.12); }
+      else blip('square', 5200, 0.03, 0.015);
+    }
+    const spb = 3600 / bpm;
+    for (const n of notes) if (!n.st && (pos - n.t) * spb > 9) { n.st = 2; miss(); if (!running) return; }
+    const nb = Math.floor(pos / 4);
+    if (nb !== bar) { bar = nb; genBar(bar + 1); notes = notes.filter(n => n.bar >= bar); }
+    pulse *= 0.86; if (judgeT > 0) judgeT--; if (shake > 0) shake--;
+    for (const p of parts) { p.x += p.vx; p.y += p.vy; p.vy += 0.08; p.life--; }
+    parts = parts.filter(p => p.life > 0);
+  }
+
+  // ── Art ──
+  const bgC = document.createElement('canvas'); bgC.width = W * 2; bgC.height = H * 2;
+  (function paintStage() {
+    const g = bgC.getContext('2d'); g.scale(2, 2);
+    const sky = g.createRadialGradient(CX, CY - 30, 20, CX, CY, 380); sky.addColorStop(0, '#4a2163'); sky.addColorStop(0.55, '#24103a'); sky.addColorStop(1, '#0d0616');
+    g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    for (let x = 0; x < W; x += 22) {                     // velvet curtain folds
+      const f = g.createLinearGradient(x, 0, x + 22, 0); f.addColorStop(0, 'rgba(0,0,0,.28)'); f.addColorStop(0.5, 'rgba(255,120,200,.05)'); f.addColorStop(1, 'rgba(0,0,0,.28)');
+      g.fillStyle = f; g.fillRect(x, 0, 22, 408);
+    }
+    const fl = g.createLinearGradient(0, 404, 0, H); fl.addColorStop(0, '#5a3a22'); fl.addColorStop(1, '#22130a');
+    g.fillStyle = fl; g.fillRect(0, 404, W, H - 404);
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1.5;
+    for (let i = -8; i <= 8; i++) { g.beginPath(); g.moveTo(CX + i * 30, 404); g.lineTo(CX + i * 78, H); g.stroke(); }
+    g.fillStyle = 'rgba(255,220,160,.35)'; g.fillRect(0, 403, W, 2);
+    for (const sx of [34, W - 34]) {                      // speaker stacks
+      g.fillStyle = '#0c0810'; g.fillRect(sx - 28, 300, 56, 112); g.strokeStyle = '#3a2a48'; g.lineWidth = 2; g.strokeRect(sx - 28, 300, 56, 112);
+      g.fillStyle = '#2a1d36'; g.fillRect(sx - 28, 354, 56, 3);
+    }
+    const v = g.createRadialGradient(CX, CY, 180, CX, CY, 360); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.55)');
+    g.fillStyle = v; g.fillRect(0, 0, W, H);
+  })();
+  function glowDot(x, y, r, core, glow) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.4); g.addColorStop(0, glow); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 2.4, 0, TAU); ctx.fill();
+    const c = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r); c.addColorStop(0, '#fff'); c.addColorStop(0.35, core); c.addColorStop(1, 'rgba(0,0,0,.35)');
+    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    ctx.fillStyle = c; ctx.globalAlpha *= 0.85; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); ctx.globalAlpha /= 0.85;
+  }
+  function drawBell(s) {
+    ctx.save(); ctx.translate(CX, CY + 6); ctx.rotate(Math.sin(pos * Math.PI) * 0.07 - pulse * 0.1); ctx.scale(s, s);
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(4, 50, 52, 9, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#3a2a22'; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(0, -38, 11, Math.PI, 0); ctx.stroke();
+    const g = ctx.createLinearGradient(-46, 0, 46, 0); g.addColorStop(0, '#7a4e0c'); g.addColorStop(0.22, '#e0a52e'); g.addColorStop(0.42, '#fff0a8'); g.addColorStop(0.6, '#e8b23a'); g.addColorStop(1, '#6b4208');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-23, -38); ctx.quadraticCurveTo(0, -43, 23, -38); ctx.lineTo(46, 36); ctx.quadraticCurveTo(0, 46, -46, 36); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#4a2f06'; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.fillStyle = '#2a1803'; ctx.beginPath(); ctx.ellipse(0, 37, 45, 7, 0, 0, TAU); ctx.fill();          // the mouth of the bell
+    ctx.strokeStyle = 'rgba(74,47,6,.55)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-27, -24); ctx.quadraticCurveTo(0, -29, 27, -24); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.ellipse(-13, -4, 4, 22, 0.16, 0, TAU); ctx.fill();
+    ctx.restore();
+    // drumstick whacks on every tap
+    ctx.save(); ctx.translate(CX + 96, CY + 58); ctx.rotate(-0.55 - pulse * 0.5);
+    const st = ctx.createLinearGradient(0, -4, 0, 4); st.addColorStop(0, '#f1d3a0'); st.addColorStop(1, '#b98a4e');
+    ctx.strokeStyle = st; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-84, 0); ctx.stroke();
+    ctx.fillStyle = '#f6dfb6'; ctx.beginPath(); ctx.ellipse(-88, 0, 8, 6, 0, 0, TAU); ctx.fill(); ctx.restore();
+    if (pulse > 0.25) { ctx.strokeStyle = 'rgba(255,240,170,' + pulse + ')'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+      for (let i = 0; i < 5; i++) { const a = -2.5 + i * 0.5, r0 = 62 + (1 - pulse) * 16; ctx.beginPath(); ctx.moveTo(CX + Math.cos(a) * r0, CY + Math.sin(a) * r0); ctx.lineTo(CX + Math.cos(a) * (r0 + 12), CY + Math.sin(a) * (r0 + 12)); ctx.stroke(); } }
+  }
+  function draw() {
+    ctx.save();
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    ctx.drawImage(bgC, 0, 0, W, H);
+    const barT = (pos % 4) / 4, beat = 1 - (pos % 1), bump = beat * beat;
+    // spotlights swing with the bar
+    ctx.globalCompositeOperation = 'lighter';
+    for (const [sx, col, ph] of [[40, '255,61,127', 0], [W - 40, '255,179,0', Math.PI]]) {
+      const tx = CX + Math.sin(pos * Math.PI / 2 + ph) * 90, lg = ctx.createLinearGradient(sx, 0, tx, 400);
+      lg.addColorStop(0, 'rgba(' + col + ',' + (0.2 + 0.1 * bump) + ')'); lg.addColorStop(1, 'rgba(' + col + ',0)');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.moveTo(sx - 6, -4); ctx.lineTo(sx + 6, -4); ctx.lineTo(tx + 95, 410); ctx.lineTo(tx - 95, 410); ctx.closePath(); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    for (const sx of [34, W - 34]) for (const [cy, r] of [[327, 19], [384, 21]]) {              // speaker cones thump
+      const rr = r + bump * 2.5, sg = ctx.createRadialGradient(sx, cy, 2, sx, cy, rr); sg.addColorStop(0, '#07050a'); sg.addColorStop(0.55, '#2c2238'); sg.addColorStop(1, '#5b4a70');
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sx, cy, rr, 0, TAU); ctx.fill();
+    }
+    // track
+    ctx.lineWidth = 20; ctx.strokeStyle = 'rgba(10,5,18,.72)'; ctx.beginPath(); ctx.arc(CX, CY, R, 0, TAU); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,.22)';
+    ctx.beginPath(); ctx.arc(CX, CY, R + 10, 0, TAU); ctx.stroke(); ctx.beginPath(); ctx.arc(CX, CY, R - 10, 0, TAU); ctx.stroke();
+    ctx.setLineDash([3, 7]); ctx.strokeStyle = 'rgba(255,61,127,.35)'; ctx.beginPath(); ctx.arc(CX, CY, RI, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    const ha = barT * TAU - Math.PI / 2;
+    for (let i = 0; i < 48; i++) {                        // marquee bulbs with a comet tail behind the hand
+      const a = i / 48 * TAU - Math.PI / 2; let d = ((ha - a) % TAU + TAU) % TAU; const lit = Math.max(0, 1 - d / 1.5);
+      ctx.fillStyle = 'rgba(255,' + Math.round(200 - 110 * (1 - lit)) + ',' + Math.round(120 + 80 * (1 - lit)) + ',' + (0.15 + 0.85 * lit) + ')';
+      ctx.beginPath(); ctx.arc(CX + Math.cos(a) * (R + 19), CY + Math.sin(a) * (R + 19), 2 + lit * 1.6, 0, TAU); ctx.fill();
+    }
+    for (let i = 0; i < 4; i++) { const a = i / 4 * TAU - Math.PI / 2; ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = '800 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(String(i + 1), CX + Math.cos(a) * (R + 34), CY + Math.sin(a) * (R + 34) + 4); }
+    // notes: this bar on the outer track, next bar waits on the inner ring and slides out on beat 4
+    const rNext = RI + (R - RI) * Math.max(0, (barT - 0.75) / 0.25);
+    for (const n of notes) {
+      const cur = n.bar === bar; if ((!cur && n.bar !== bar + 1) || n.st === 1) continue;
+      const p = noteXY(n, cur ? R : rNext);
+      if (n.st === 2) { ctx.strokeStyle = 'rgba(255,80,80,.6)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(p.x - 6, p.y - 6); ctx.lineTo(p.x + 6, p.y + 6); ctx.moveTo(p.x + 6, p.y - 6); ctx.lineTo(p.x - 6, p.y + 6); ctx.stroke(); continue; }
+      if (cur) { glowDot(p.x, p.y, 12 + bump * 1.5, '#ffb300', 'rgba(255,190,40,.55)'); ctx.strokeStyle = '#fff6d0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, 12 + bump * 1.5, 0, TAU); ctx.stroke(); }
+      else { ctx.globalAlpha = 0.9; glowDot(p.x, p.y, 7.5, '#ff3d7f', 'rgba(255,61,127,.4)'); ctx.globalAlpha = 1; }
+    }
+    // the hand
+    const hg = ctx.createLinearGradient(CX, CY, CX + Math.cos(ha) * (R + 14), CY + Math.sin(ha) * (R + 14)); hg.addColorStop(0.35, 'rgba(255,255,255,0)'); hg.addColorStop(1, '#fff');
+    ctx.strokeStyle = 'rgba(255,61,127,.35)'; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(CX + Math.cos(ha) * 70, CY + Math.sin(ha) * 70); ctx.lineTo(CX + Math.cos(ha) * (R + 12), CY + Math.sin(ha) * (R + 12)); ctx.stroke();
+    ctx.strokeStyle = hg; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(CX + Math.cos(ha) * 70, CY + Math.sin(ha) * 70); ctx.lineTo(CX + Math.cos(ha) * (R + 12), CY + Math.sin(ha) * (R + 12)); ctx.stroke();
+    glowDot(CX + Math.cos(ha) * R, CY + Math.sin(ha) * R, 5.5, '#ffffff', 'rgba(255,255,255,.6)');
+    drawBell(1 + pulse * 0.16);
+    for (const p of parts) { ctx.globalAlpha = p.life / 26; ctx.fillStyle = p.c; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.life * 0.4); ctx.fillRect(-3, -3, 6, 6); ctx.restore(); }
+    ctx.globalAlpha = 1;
+    // the crowd bounces on the beat
+    for (let i = 0; i < 13; i++) { const x = 8 + i * 36 + (i % 2) * 7, hop = Math.max(0, Math.sin(pos * Math.PI + i * 1.7)) * (4 + Math.min(10, combo * 0.3)), y = H - 6 - (i % 3) * 5 - hop;
+      ctx.fillStyle = i % 2 ? '#0d0714' : '#150b20'; ctx.beginPath(); ctx.arc(x, y - 16, 12, 0, TAU); ctx.fill(); ctx.fillRect(x - 15, y - 6, 30, 30);
+      if (combo >= 10 && i % 3 === 0) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x - 12, y); ctx.lineTo(x - 19, y - 28 - hop); ctx.moveTo(x + 12, y); ctx.lineTo(x + 19, y - 28 - hop); ctx.stroke(); } }
+    // readouts
+    ctx.fillStyle = 'rgba(8,4,14,.6)'; ctx.beginPath(); ctx.roundRect(8, 10, 126, 30, 15); ctx.fill(); ctx.beginPath(); ctx.roundRect(W - 172, 10, 164, 30, 15); ctx.fill();
+    ctx.textAlign = 'left'; ctx.font = '700 19px system-ui, sans-serif';
+    for (let i = 0; i < MAXL; i++) { ctx.fillStyle = i < lives ? '#ff3d7f' : 'rgba(255,255,255,.16)'; ctx.fillText('♥', 18 + i * 22, 32); }
+    ctx.textAlign = 'right'; ctx.fillStyle = '#ffd76a'; ctx.font = '800 15px system-ui, sans-serif';
+    ctx.fillText('x' + Math.min(8, 1 + Math.floor(combo / 10)) + '  ·  ' + combo + ' streak', W - 20, 30);
+    ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = '700 11px system-ui, sans-serif'; ctx.fillText(bpm + ' BPM', CX, 28);
+    const big = (txt, col, y, sz) => { ctx.font = '900 ' + sz + 'px system-ui, sans-serif'; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(10,4,16,.85)'; ctx.strokeText(txt, CX, y); ctx.fillStyle = col; ctx.fillText(txt, CX, y); };
+    if (running && pos < 4) big('LISTEN… ' + (4 - Math.floor(pos)), '#fff', CY - 70, 26);
+    else if (judgeT > 0) { ctx.globalAlpha = Math.min(1, judgeT / 12); big(judge, judge === 'MISS' ? '#ff5a5a' : judge === 'PERFECT' ? '#ffe27a' : '#fff', CY - 70 - (30 - judgeT) * 0.4, judge === 'PERFECT' ? 30 : 26); ctx.globalAlpha = 1; }
+    ctx.restore();
+  }
+  // =========================================================================
+
+  reset();
+  requestAnimationFrame(loop);                      // started exactly once per page load
+})();
+</script>
+</body>
+</html>
