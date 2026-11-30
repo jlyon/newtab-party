@@ -21,13 +21,25 @@ import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * newtab.party for Google TV.
@@ -57,6 +69,10 @@ public class MainActivity extends Activity {
     private static final String INJECT =
         "(function(){" +
         "if(window.__ntv)return;window.__ntv=1;" +
+        // No Chrome Web Store buttons on a TV.
+        "var st=document.createElement('style');" +
+        "st.textContent='.btn-install,a[href*=\"chromewebstore.google.com\"]{display:none!important}';" +
+        "(document.head||document.documentElement).appendChild(st);" +
         "function rep(){var a=document.activeElement;" +
         " NewtabTV.onFocus(!!a&&a.id==='game-frame',a?a.tagName:'');}" +
         "document.addEventListener('focusin',rep,true);" +
@@ -94,7 +110,17 @@ public class MainActivity extends Activity {
         "<p style=\"font-size:16px;margin-top:12px\">Check your internet, then press OK to try again.</p></div>" +
         "</body></html>";
 
+    /**
+     * Prepended to every game page. TV GPUs are weak and a 1080p TV reports a pixel ratio
+     * of 2, so games sized their canvases to the full 1920x1080 and froze the app waiting
+     * on the GPU. At ratio 1 they draw a quarter of the pixels and the compositor scales up.
+     */
+    private static final String GAME_PRELUDE =
+        "<script>try{Object.defineProperty(window,'devicePixelRatio'," +
+        "{get:function(){return 1},configurable:true})}catch(e){}</script>";
+
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private FrameLayout root;
     private WebView web;
     private ImageView cursor;
     private TextView hint;
@@ -127,7 +153,7 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("modes", Context.MODE_PRIVATE);
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(BG);
 
         web = new WebView(this);
@@ -182,7 +208,21 @@ public class MainActivity extends Activity {
         web.setHorizontalScrollBarEnabled(false);
         web.addJavascriptInterface(new Bridge(), "NewtabTV");
         web.setWebChromeClient(new WebChromeClient());
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
         web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                return interceptGame(req);
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                // The TV's memory manager kills the page renderer under pressure. Without
+                // this the whole app dies; instead, start a fresh WebView on the home page.
+                if (view == web) ui.post(MainActivity.this::recreateWebView);
+                return true;
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 // Most TVs have no browser, so every link stays in the app. Back returns.
@@ -210,6 +250,58 @@ public class MainActivity extends Activity {
                 }
             }
         });
+    }
+
+    private void recreateWebView() {
+        releasePointer();
+        heldDx = heldDy = 0;
+        WebView old = web;
+        root.removeView(old);
+        old.destroy();
+        web = new WebView(this);
+        root.addView(web, 0, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setUpWebView();
+        gameId = "";
+        web.loadUrl(HOME);
+        web.requestFocus();
+        showHint("The game was reloaded to free up memory.");
+    }
+
+    /** Game pages (/games/<id>.html) get GAME_PRELUDE; everything else loads normally. */
+    private static WebResourceResponse interceptGame(WebResourceRequest req) {
+        if (!"GET".equals(req.getMethod())) return null;
+        String path = req.getUrl().getPath();
+        if (path == null || !path.matches("/games/[^/]+\\.html")) return null;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(req.getUrl().toString()).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            for (Map.Entry<String, String> h : req.getRequestHeaders().entrySet()) {
+                c.setRequestProperty(h.getKey(), h.getValue());
+            }
+            c.setRequestProperty("Accept-Encoding", "identity");
+            if (c.getResponseCode() != 200) return null;
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) {
+                byte[] b = new byte[16384];
+                for (int n; (n = in.read(b)) > 0; ) buf.write(b, 0, n);
+            }
+            String html = buf.toString("UTF-8");
+            int head = html.toLowerCase(Locale.ROOT).indexOf("<head");
+            int at = head < 0 ? -1 : html.indexOf('>', head);
+            html = at < 0 ? GAME_PRELUDE + html
+                : html.substring(0, at + 1) + GAME_PRELUDE + html.substring(at + 1);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Cache-Control", "no-cache");
+            return new WebResourceResponse("text/html", "utf-8", 200, "OK", headers,
+                new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            return null;   // fall back to a normal load
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     @Override protected void onResume() { super.onResume(); web.onResume(); }
@@ -263,12 +355,18 @@ public class MainActivity extends Activity {
         if (pointer != pointerMode || firstLook) setMode(pointer, id.isEmpty() ? null : modeHint(pointer));
     }
 
-    /** Arrow-key games play in remote mode; click/tap-only games get the pointer. */
+    /**
+     * Arrow-key games and one-button Space games play in remote mode (OK sends Space);
+     * click/tap games get the pointer. A Space game that also needs aiming on the
+     * screen (drag, draw, place, pick) stays on the pointer.
+     */
     static boolean wantsArrowKeys(String controls) {
         String c = controls.toLowerCase(java.util.Locale.ROOT);
-        return c.contains("←") || c.contains("→") || c.contains("↑") || c.contains("↓")
+        if (c.contains("←") || c.contains("→") || c.contains("↑") || c.contains("↓")
             || c.contains("arrow") || c.contains("wasd") || c.contains("d-pad")
-            || c.contains("a/d") || c.contains("a / d") || c.contains("a·d");
+            || c.contains("a/d") || c.contains("a / d") || c.contains("a·d")) return true;
+        return c.matches("(?s).*\\bspace.*")
+            && !c.matches("(?s).*\\b(drag|draw|place|pick|aim)\\b.*");
     }
 
     private static String modeHint(boolean pointer) {
